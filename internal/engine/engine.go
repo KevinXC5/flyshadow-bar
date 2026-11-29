@@ -68,8 +68,9 @@ type SysProxyServicesState struct {
 }
 
 const (
-	// DefaultAutoSyncInterval 是启动建连后与打开主面板时自动静默同步订阅的最小间隔。
-	DefaultAutoSyncInterval = 5 * time.Minute
+	// DefaultAutoSyncInterval 是订阅自动静默同步的最小间隔（与官方客户端 6 小时周期一致），
+	// 启动建连、打开主面板与后台定时任务共享该冷却间隔，避免高频请求云端接口。
+	DefaultAutoSyncInterval = 6 * time.Hour
 
 	maxSpeedHistoryPoints           = 48
 	defaultSysProxyCheckInterval    = 3 * time.Second
@@ -224,6 +225,7 @@ type Engine struct {
 	tunOpenDevice func(tun.DeviceConfig) (tun.PacketDevice, error)
 
 	sysProxyCheckInterval    time.Duration
+	autoSyncInterval         time.Duration
 	connectPollInterval      time.Duration
 	connectPollAttempts      int
 	disconnectErrorThreshold int
@@ -281,6 +283,7 @@ func New(opts Options) (*Engine, error) {
 		captureStore:             capture.NewStore(capture.DefaultMaxEntries),
 		captureCA:                capture.NewCAManager(filepath.Join(filepath.Dir(cfg.Path), "mitm")),
 		sysProxyCheckInterval:    defaultSysProxyCheckInterval,
+		autoSyncInterval:         DefaultAutoSyncInterval,
 		connectPollInterval:      defaultConnectPollInterval,
 		connectPollAttempts:      defaultConnectPollAttempts,
 		disconnectErrorThreshold: defaultDisconnectErrorThreshold,
@@ -344,6 +347,7 @@ func (e *Engine) Start(autoConnect bool) error {
 	e.loopsOnce.Do(func() {
 		go e.statsLoop()
 		go e.sysProxyWatchLoop()
+		go e.autoSyncLoop()
 	})
 
 	if autoConnect {
@@ -377,7 +381,7 @@ func (e *Engine) Start(autoConnect bool) error {
 				log.Printf("[engine] 启动自动开启 TUN 模式失败: %v", err)
 			}
 		}
-		// 首次建连后若配置包含订阅凭据且距上次同步超过 5 分钟，后台静默刷新流量、到期时间、节点与云端规则
+		// 首次建连后若配置包含订阅凭据且距上次同步超过 6 小时，后台静默刷新流量、到期时间、节点与云端规则
 		go func() {
 			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 			defer cancel()
@@ -903,6 +907,40 @@ func (e *Engine) sysProxyWatchLoop() {
 			return
 		case <-ticker.C:
 			e.RefreshSystemProxy()
+		}
+	}
+}
+
+// autoSyncLoop 按固定低频周期（默认 6 小时，与官方客户端一致）静默刷新订阅与套餐流量，
+// 与启动建连、打开主面板共用同一冷却门控，确保自动同步不会高频请求服务端。
+func (e *Engine) autoSyncLoop() {
+	e.mu.RLock()
+	interval := e.autoSyncInterval
+	e.mu.RUnlock()
+	if interval <= 0 {
+		interval = DefaultAutoSyncInterval
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-e.stopCh:
+			return
+		case <-ticker.C:
+			ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				select {
+				case <-e.stopCh:
+					cancel()
+				case <-ctx.Done():
+				}
+			}()
+			_, _ = e.SyncSubscriptionIfStale(ctx, interval)
+			cancel()
+			<-done
 		}
 	}
 }

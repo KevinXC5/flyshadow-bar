@@ -879,7 +879,7 @@ func TestEngineSysProxyServiceFilteringUnsupportedPlatform(t *testing.T) {
 func TestEngineSyncSubscriptionIfStale(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "config.json")
 	baseNow := time.Date(2026, 11, 27, 23, 0, 0, 0, time.UTC)
-	staleMillis := baseNow.Add(-6 * time.Minute).UnixMilli()
+	staleMillis := baseNow.Add(-7 * time.Hour).UnixMilli()
 	rawCfg := `{
   "subscribePassword": "mock-cloud-password",
   "proxyPort": 17892,
@@ -923,6 +923,10 @@ func TestEngineSyncSubscriptionIfStale(t *testing.T) {
 	}
 	defer eng.Shutdown()
 
+	if DefaultAutoSyncInterval != 6*time.Hour {
+		t.Fatalf("expected DefaultAutoSyncInterval=6h, got %v", DefaultAutoSyncInterval)
+	}
+
 	curTime := baseNow
 	eng.mu.Lock()
 	eng.nowFn = func() time.Time { return curTime }
@@ -939,7 +943,7 @@ func TestEngineSyncSubscriptionIfStale(t *testing.T) {
 		t.Fatalf("Start(false): %v", err)
 	}
 
-	// 2. 距上次同步已超过 5 分钟，应触发一次静默同步并刷新流量
+	// 2. 距上次同步已超过 6 小时，应触发一次静默同步并刷新流量
 	triggered, err = eng.SyncSubscriptionIfStale(context.Background(), DefaultAutoSyncInterval)
 	if err != nil || !triggered || cc.fetchCalls != 1 {
 		t.Fatalf("first stale sync got triggered=%v err=%v calls=%d", triggered, err, cc.fetchCalls)
@@ -948,15 +952,15 @@ func TestEngineSyncSubscriptionIfStale(t *testing.T) {
 		t.Fatalf("traffic not updated: %+v", snap.Traffic)
 	}
 
-	// 3. 3 分钟后（未满 5 分钟）再次触发应直接跳过
-	curTime = curTime.Add(3 * time.Minute)
+	// 3. 3 小时后（未满 6 小时）再次触发应直接跳过
+	curTime = curTime.Add(3 * time.Hour)
 	triggered, err = eng.SyncSubscriptionIfStale(context.Background(), DefaultAutoSyncInterval)
 	if err != nil || triggered || cc.fetchCalls != 1 {
-		t.Fatalf("within 5m should skip, got triggered=%v err=%v calls=%d", triggered, err, cc.fetchCalls)
+		t.Fatalf("within 6h should skip, got triggered=%v err=%v calls=%d", triggered, err, cc.fetchCalls)
 	}
 
-	// 4. 再过 3 分钟（累计 6 分钟）触发，但本次云端失败；失败后 5 分钟冷却期内不应反复打请求
-	curTime = curTime.Add(3 * time.Minute)
+	// 4. 再过 4 小时（累计 7 小时）触发，但本次云端失败；失败后 6 小时冷却期内不应反复打请求
+	curTime = curTime.Add(4 * time.Hour)
 	cc.mu.Lock()
 	cc.fetchErr = errors.New("mock cloud down")
 	cc.mu.Unlock()
@@ -966,14 +970,14 @@ func TestEngineSyncSubscriptionIfStale(t *testing.T) {
 		t.Fatalf("expected failed attempt, got triggered=%v err=%v calls=%d", triggered, err, cc.fetchCalls)
 	}
 
-	curTime = curTime.Add(2 * time.Minute)
+	curTime = curTime.Add(2 * time.Hour)
 	triggered, err = eng.SyncSubscriptionIfStale(context.Background(), DefaultAutoSyncInterval)
 	if err != nil || triggered || cc.fetchCalls != 2 {
 		t.Fatalf("within failure cooldown should skip, got triggered=%v err=%v calls=%d", triggered, err, cc.fetchCalls)
 	}
 
 	// 5. 冷却期满且云端恢复后，应再次触发并成功刷新流量
-	curTime = curTime.Add(4 * time.Minute)
+	curTime = curTime.Add(5 * time.Hour)
 	cc.mu.Lock()
 	cc.fetchErr = nil
 	cc.sub.User.TrafficDownload = 9000000000
@@ -986,6 +990,75 @@ func TestEngineSyncSubscriptionIfStale(t *testing.T) {
 	if snap := eng.Snapshot(); snap.Traffic == nil || snap.Traffic.TrafficDownload != 9000000000 {
 		t.Fatalf("traffic not updated after recovery: %+v", snap.Traffic)
 	}
+}
+
+func TestEngineAutoSyncLoopPeriodic(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "config.json")
+	staleMillis := time.Now().Add(-7 * time.Hour).UnixMilli()
+	rawCfg := `{
+  "subscribePassword": "mock-cloud-password",
+  "proxyPort": 17893,
+  "proxyType": 3,
+  "lastUpdateTime": ` + strconv.FormatInt(staleMillis, 10) + `,
+  "subscribeInfo": {
+    "node": [{"id": 1, "name": "HK-01", "cnName": "香港节点", "host": "hk.example.invalid", "port": 443}],
+    "user": {"trafficSize": 200000000000, "trafficUpload": 1000000000, "trafficDownload": 2000000000, "level": 3}
+  },
+  "usedNodeInfo": {"id": 1, "name": "HK-01", "cnName": "香港节点", "host": "hk.example.invalid", "port": 443}
+}`
+	if err := os.WriteFile(p, []byte(rawCfg), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mc := &mockCore{}
+	sp := &mockSysProxy{}
+	cc := &mockCloud{
+		sub: config.SubscribeInfo{
+			Nodes: []config.Node{
+				{ID: 1, Name: "HK-01", CNName: "香港节点", Host: "hk.example.invalid", Port: 443},
+			},
+			User: &config.UserTrafficInfo{
+				TrafficSize:     200000000000,
+				TrafficUpload:   4000000000,
+				TrafficDownload: 8000000000,
+				Level:           3,
+			},
+		},
+	}
+
+	eng, err := New(Options{
+		ConfigPath:          p,
+		CoreClient:          mc,
+		SysProxy:            sp,
+		CloudClient:         cc,
+		DisableAutoSysProxy: false,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer eng.Shutdown()
+
+	eng.mu.Lock()
+	eng.autoSyncInterval = 30 * time.Millisecond
+	eng.mu.Unlock()
+
+	if err := eng.Start(false); err != nil {
+		t.Fatalf("Start(false): %v", err)
+	}
+
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		cc.mu.Lock()
+		calls := cc.fetchCalls
+		cc.mu.Unlock()
+		if calls >= 1 {
+			if snap := eng.Snapshot(); snap.Traffic != nil && snap.Traffic.TrafficDownload == 8000000000 {
+				return
+			}
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatalf("expected autoSyncLoop to refresh subscription traffic periodically")
 }
 
 func TestEnginePingCurrentNodeRetryAndStatusReconcile(t *testing.T) {
