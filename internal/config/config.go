@@ -337,14 +337,21 @@ type Config struct {
 	raw                    map[string]json.RawMessage
 }
 
+// WindowPosition 保存主窗口左上角在屏幕坐标系中的记忆位置。
+type WindowPosition struct {
+	X int `json:"x"`
+	Y int `json:"y"`
+}
+
 // AppPrefs 保存 flyshadow-bar 自身的轻量界面偏好，避免污染官方 config.json。
 type AppPrefs struct {
-	ThemeMode                string   `json:"themeMode"`                          // system | light | dark
-	ShowTraySpeed            bool     `json:"showTraySpeed"`                      // macOS 菜单栏是否显示实时速率
-	UpdateRepo               string   `json:"updateRepo,omitempty"`
-	SysProxyExcludedServices []string `json:"sysProxyExcludedServices,omitempty"` // macOS 系统代理排除的网络服务名列表
-	CaptureMITMEnabled       bool     `json:"captureMitmEnabled,omitempty"`       // 抓包分析是否开启白名单 HTTPS 解密
-	CaptureMITMHosts         []string `json:"captureMitmHosts,omitempty"`         // 白名单 HTTPS 解密域名列表
+	ThemeMode                string          `json:"themeMode"`                          // system | light | dark
+	ShowTraySpeed            bool            `json:"showTraySpeed"`                      // macOS 菜单栏是否显示实时速率
+	UpdateRepo               string          `json:"updateRepo,omitempty"`
+	SysProxyExcludedServices []string        `json:"sysProxyExcludedServices,omitempty"` // macOS 系统代理排除的网络服务名列表
+	CaptureMITMEnabled       bool            `json:"captureMitmEnabled,omitempty"`       // 抓包分析是否开启白名单 HTTPS 解密
+	CaptureMITMHosts         []string        `json:"captureMitmHosts,omitempty"`         // 白名单 HTTPS 解密域名列表
+	MainWindowPos            *WindowPosition `json:"mainWindowPos,omitempty"`            // 主窗口用户手动拖动后的记忆位置
 }
 
 var appPrefsMu sync.Mutex

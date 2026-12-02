@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"image/png"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -328,6 +329,143 @@ func TestCalcTrayPopoverPos(t *testing.T) {
 	x, y, ok = calcTrayPopoverPos(mygo.Rectangle{}, winWork, 500, 780, "windows")
 	if !ok || x != 1920-500-8 || y != 1032-780-8 {
 		t.Fatalf("windows fallback pos = (%d,%d,ok=%v)", x, y, ok)
+	}
+}
+
+func TestIsRectVisibleOnDisplays(t *testing.T) {
+	displays := []mygo.Display{
+		{
+			Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1080},
+			WorkArea: mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1032},
+		},
+		{
+			Bounds:   mygo.Rectangle{X: -1440, Y: 0, Width: 1440, Height: 900},
+			WorkArea: mygo.Rectangle{X: -1440, Y: 0, Width: 1440, Height: 860},
+		},
+	}
+
+	if !isRectVisibleOnDisplays(mygo.Rectangle{X: 600, Y: 150, Width: 500, Height: 780}, displays) {
+		t.Fatalf("main display rect should be visible")
+	}
+	if !isRectVisibleOnDisplays(mygo.Rectangle{X: -900, Y: 80, Width: 500, Height: 780}, displays) {
+		t.Fatalf("secondary negative-X display rect should be visible")
+	}
+	// 边缘仅露出 120×60（满足至少 100×50 的可拖回区域）
+	if !isRectVisibleOnDisplays(mygo.Rectangle{X: 1800, Y: 972, Width: 500, Height: 780}, displays) {
+		t.Fatalf("partially visible rect (>=100x50) should be considered visible")
+	}
+	// 边缘仅露出 40px 宽，无法可靠抓回标题栏，应判为不可见
+	if isRectVisibleOnDisplays(mygo.Rectangle{X: 1880, Y: 100, Width: 500, Height: 780}, displays) {
+		t.Fatalf("barely visible rect (<100w) should be rejected")
+	}
+	// Windows 最小化异常坐标 (-32000, -32000) 必须被过滤
+	if isRectVisibleOnDisplays(mygo.Rectangle{X: -32000, Y: -32000, Width: 500, Height: 780}, displays) {
+		t.Fatalf("minimized sentinel coordinates must not be visible")
+	}
+	if isRectVisibleOnDisplays(mygo.Rectangle{X: 100, Y: 100, Width: 500, Height: 780}, nil) {
+		t.Fatalf("empty display list should return false")
+	}
+}
+
+func TestDecideMainWindowPlacement(t *testing.T) {
+	primary := []mygo.Display{
+		{
+			Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1080},
+			WorkArea: mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1032},
+		},
+	}
+	winRect := mygo.Rectangle{X: 710, Y: 120, Width: 500, Height: 780}
+
+	// 1. 首次使用（无自定义位置）：从托盘打开应贴近托盘，非托盘打开且可见则保持原位
+	if got := decideMainWindowPlacement(winRect, nil, false, true, primary); got != placementNearTray {
+		t.Fatalf("first tray open without saved pos = %v, want placementNearTray", got)
+	}
+	if got := decideMainWindowPlacement(winRect, nil, false, false, primary); got != placementKeepCurrent {
+		t.Fatalf("non-tray open without saved pos when visible = %v, want placementKeepCurrent", got)
+	}
+
+	// 2. 用户拖动后同一运行周期隐藏再打开（Issue #1 核心场景）：应保持窗口当前位置，不得重置回托盘
+	dragged := &config.WindowPosition{X: 600, Y: 150}
+	draggedRect := mygo.Rectangle{X: 600, Y: 150, Width: 500, Height: 780}
+	if got := decideMainWindowPlacement(draggedRect, dragged, true, true, primary); got != placementKeepCurrent {
+		t.Fatalf("reopen after drag in same session = %v, want placementKeepCurrent", got)
+	}
+
+	// 3. 应用重启后首次打开：StateKey 已恢复到记忆位置附近（±2px 容差内）则保留 StateKey 精准像素恢复
+	restoredNear := mygo.Rectangle{X: 602, Y: 149, Width: 500, Height: 780}
+	if got := decideMainWindowPlacement(restoredNear, dragged, false, true, primary); got != placementKeepCurrent {
+		t.Fatalf("restart with StateKey near saved pos = %v, want placementKeepCurrent", got)
+	}
+
+	// 4. 应用重启后 StateKey 缺失或回退居中：应主动应用持久化的 savedPos
+	if got := decideMainWindowPlacement(winRect, dragged, false, true, primary); got != placementApplySaved {
+		t.Fatalf("restart without matching StateKey = %v, want placementApplySaved", got)
+	}
+
+	// 5. 之前拖到副屏，拔掉副屏后再次打开：记忆位置与当前位置均已离屏，应安全回退至托盘附近
+	detachedSaved := &config.WindowPosition{X: 2400, Y: 150}
+	detachedRect := mygo.Rectangle{X: 2400, Y: 150, Width: 500, Height: 780}
+	if got := decideMainWindowPlacement(detachedRect, detachedSaved, true, true, primary); got != placementNearTray {
+		t.Fatalf("reopen after unplugging secondary display = %v, want placementNearTray", got)
+	}
+	if got := decideMainWindowPlacement(winRect, detachedSaved, false, true, primary); got != placementNearTray {
+		t.Fatalf("restart after unplugging secondary display = %v, want placementNearTray", got)
+	}
+}
+
+func TestRecordMainWindowPositionAndPersistence(t *testing.T) {
+	displays := []mygo.Display{
+		{
+			Bounds:   mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1080},
+			WorkArea: mygo.Rectangle{X: 0, Y: 0, Width: 1920, Height: 1032},
+		},
+	}
+	prefsPath := filepath.Join(t.TempDir(), config.PrefsFileName)
+	app := &App{
+		prefsPath:              prefsPath,
+		prefs:                  config.LoadAppPrefs(prefsPath),
+		hasLastProgrammaticPos: true,
+		lastProgrammaticPos:    config.WindowPosition{X: 1412, Y: 244},
+	}
+
+	// 1. 程序定位到托盘附近后的微小抖动（<=4px）不应被误判为用户主动拖动
+	if app.recordMainWindowPositionFromBounds(mygo.Rectangle{X: 1414, Y: 243, Width: 500, Height: 780}, displays) {
+		t.Fatalf("small jitter after programmatic placement should be ignored")
+	}
+	if app.prefs.MainWindowPos != nil {
+		t.Fatalf("MainWindowPos should remain nil after jitter: %+v", app.prefs.MainWindowPos)
+	}
+
+	// 2. 用户手动拖动到新位置，记录并同步刷盘
+	if !app.recordMainWindowPositionFromBounds(mygo.Rectangle{X: 600, Y: 150, Width: 500, Height: 780}, displays) {
+		t.Fatalf("user drag should be recorded")
+	}
+	app.flushMainWindowPos(true)
+
+	reloaded := config.LoadAppPrefs(prefsPath)
+	if reloaded.MainWindowPos == nil || reloaded.MainWindowPos.X != 600 || reloaded.MainWindowPos.Y != 150 {
+		t.Fatalf("persisted MainWindowPos = %+v, want (600,150)", reloaded.MainWindowPos)
+	}
+
+	// 3. 已处于自定义位置模式后，即使再拖回原托盘附近小幅位移也应正常更新
+	if !app.recordMainWindowPositionFromBounds(mygo.Rectangle{X: 1414, Y: 244, Width: 500, Height: 780}, displays) {
+		t.Fatalf("subsequent drag near initial tray pos should still update custom pos")
+	}
+	// 离屏异常坐标不得覆盖有效位置
+	if app.recordMainWindowPositionFromBounds(mygo.Rectangle{X: -32000, Y: -32000, Width: 500, Height: 780}, displays) {
+		t.Fatalf("off-screen coordinates must not overwrite saved pos")
+	}
+
+	// 4. 在窗口位置尚未落盘前修改其他偏好项，mergePendingWindowPos 应保留最新坐标而不被旧磁盘值冲掉
+	updated, err := config.UpdateAppPrefs(prefsPath, func(p *config.AppPrefs) {
+		p.ThemeMode = "dark"
+		app.mergePendingWindowPos(p)
+	})
+	if err != nil {
+		t.Fatalf("UpdateAppPrefs with mergePendingWindowPos: %v", err)
+	}
+	if updated.ThemeMode != "dark" || updated.MainWindowPos == nil || updated.MainWindowPos.X != 1414 || updated.MainWindowPos.Y != 244 {
+		t.Fatalf("merged prefs mismatch: %+v", updated)
 	}
 }
 

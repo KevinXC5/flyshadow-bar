@@ -304,4 +304,20 @@ func TestUpdateAppPrefsPreservesOtherFieldsAndNormalizesServices(t *testing.T) {
 	if reloaded.ThemeMode != "dark" || !reloaded.ShowTraySpeed || len(reloaded.SysProxyExcludedServices) != 2 {
 		t.Fatalf("重新读取 AppPrefs 不一致: %+v", reloaded)
 	}
+	if reloaded.MainWindowPos != nil {
+		t.Fatalf("未设置主窗口位置时 MainWindowPos 应为 nil: %+v", reloaded.MainWindowPos)
+	}
+
+	if _, err := UpdateAppPrefs(prefsPath, func(p *AppPrefs) {
+		p.MainWindowPos = &WindowPosition{X: 640, Y: 180}
+	}); err != nil {
+		t.Fatalf("保存 MainWindowPos 失败: %v", err)
+	}
+	reloaded = LoadAppPrefs(prefsPath)
+	if reloaded.MainWindowPos == nil || reloaded.MainWindowPos.X != 640 || reloaded.MainWindowPos.Y != 180 {
+		t.Fatalf("MainWindowPos 持久化读取异常: %+v", reloaded.MainWindowPos)
+	}
+	if reloaded.ThemeMode != "dark" || !reloaded.ShowTraySpeed {
+		t.Fatalf("保存 MainWindowPos 不应覆盖已有偏好: %+v", reloaded)
+	}
 }

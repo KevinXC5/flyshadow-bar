@@ -49,14 +49,22 @@ type App struct {
 
 	updateProgressReset func()
 
-	quitting       bool
-	pinWindow      bool // 置顶窗口：开启后失焦不自动收起（--show 启动默认开启，也可由标题栏置顶按钮随时切换）
-	dockVisible    bool // macOS Dock 图标当前是否已展示（独立抓包大窗口打开期间自动显示，关闭后收回）
-	lastBlurHide   time.Time
-	blurGuardUntil time.Time // 系统授权弹窗前后短暂屏蔽失焦自动收起，防止 macOS SecurityAgent 退出时误隐主窗口
-	unsub          func()
-	stopCh       chan struct{}
-	closeOnce    sync.Once
+	quitting               bool
+	pinWindow              bool // 置顶窗口：开启后失焦不自动收起（--show 启动默认开启，也可由标题栏置顶按钮随时切换）
+	dockVisible            bool // macOS Dock 图标当前是否已展示（独立抓包大窗口打开期间自动显示，关闭后收回）
+	programmaticMove       bool // 程序主动定位主窗口期间屏蔽 OnMove 误判为用户拖动
+	mainWindowPositioned   bool // 本次运行周期内主窗口是否已完成首次定位
+	hasLastProgrammaticPos bool
+	lastProgrammaticPos    config.WindowPosition
+	winPosSaveMu           sync.Mutex
+	winPosLatest           *config.WindowPosition
+	winPosDirty            bool
+	winPosSaveTimer        *time.Timer
+	lastBlurHide           time.Time
+	blurGuardUntil         time.Time // 系统授权弹窗前后短暂屏蔽失焦自动收起，防止 macOS SecurityAgent 退出时误隐主窗口
+	unsub                  func()
+	stopCh                 chan struct{}
+	closeOnce              sync.Once
 }
 
 // Run 启动单进程 GUI/托盘桌面应用，阻塞直至应用退出。
@@ -349,6 +357,7 @@ func (a *App) ensureWindow() {
 	a.win.OnClose(func(e *mygo.CloseEvent) {
 		if !a.quitting {
 			e.PreventDefault()
+			a.captureMainWindowPosBeforeHide()
 			a.win.Hide()
 			a.refreshTrayMenu()
 		}
@@ -361,12 +370,17 @@ func (a *App) ensureWindow() {
 		if a.vm != nil {
 			a.vm.connSortMenuOpen = false
 		}
+		a.captureMainWindowPosBeforeHide()
 		a.lastBlurHide = time.Now()
 		a.win.Hide()
 		a.refreshTrayMenu()
 	})
+	a.win.OnMove(func() {
+		a.handleMainWindowMove()
+	})
 	a.win.OnShow(func() { a.refreshTrayMenu() })
 	a.win.OnHide(func() {
+		a.flushMainWindowPos(false)
 		if a.vm != nil {
 			a.vm.clearToastsOnHide()
 		}
@@ -426,6 +440,7 @@ func (a *App) resetProcessTraffic() {
 
 func (a *App) cleanup() {
 	a.closeOnce.Do(func() {
+		a.flushMainWindowPos(true)
 		if a.stopCh != nil {
 			close(a.stopCh)
 		}
@@ -478,10 +493,15 @@ func (a *App) toggleWindowPinned() bool {
 }
 
 func (a *App) showWindow() {
+	a.showWindowWithPlacement(false)
+}
+
+func (a *App) showWindowWithPlacement(preferTrayIfUnset bool) {
 	a.ensureWindow()
 	if a.win == nil {
 		return
 	}
+	a.prepareMainWindowPosition(preferTrayIfUnset)
 	// 弹出主面板时立即向系统核对代理真实状态，防止外部清空后开关仍停留在旧状态；
 	// 若距离上次订阅同步已超过 6 小时，同时在后台静默刷新套餐流量、到期时间、节点与云端规则。
 	if a.eng != nil {
@@ -508,6 +528,7 @@ func (a *App) hideWindow() {
 		a.vm.connSortMenuOpen = false
 		a.vm.closeActiveRulesModal()
 	}
+	a.captureMainWindowPosBeforeHide()
 	a.win.Hide()
 	a.refreshTrayMenu()
 }
@@ -547,12 +568,12 @@ func (a *App) toggleWindow() {
 	if a.isWindowVisible() {
 		a.hideWindow()
 	} else {
-		a.showWindow()
+		a.showWindowWithPlacement(true)
 	}
 }
 
-// toggleWindowFromTray 在点击菜单栏 / 系统托盘图标时切换主窗口显隐，
-// 弹出前自动将窗口定位到图标附近（macOS 菜单栏正下方 / Windows 任务栏托盘正上方）。
+// toggleWindowFromTray 在点击菜单栏 / 系统托盘图标时切换主窗口显隐：
+// 首次或未曾自定义位置时自动定位到图标附近，用户手动拖动后则记忆并沿用上次关闭/隐藏时的位置。
 func (a *App) toggleWindowFromTray() {
 	if a.isWindowVisible() {
 		a.hideWindow()
@@ -562,23 +583,253 @@ func (a *App) toggleWindowFromTray() {
 	if time.Since(a.lastBlurHide) < 250*time.Millisecond {
 		return
 	}
-	a.ensureWindow()
-	a.positionWindowNearTray()
-	a.showWindow()
+	a.showWindowWithPlacement(true)
+}
+
+const (
+	// mainWindowMoveThreshold 用于过滤程序调用 SetPosition 或窗口显示瞬间由系统/DPI 舍入引起的微小位移，
+	// 避免尚未手动拖动过的窗口被误判为自定义位置。
+	mainWindowMoveThreshold   = 4
+	mainWindowPosSaveDebounce = 350 * time.Millisecond
+)
+
+type mainWindowPlacementAction int
+
+const (
+	placementKeepCurrent mainWindowPlacementAction = iota
+	placementApplySaved
+	placementNearTray
+)
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}
+
+func windowPositionMovedSignificantly(a, b config.WindowPosition, threshold int) bool {
+	return absInt(a.X-b.X) > threshold || absInt(a.Y-b.Y) > threshold
+}
+
+// isRectVisibleOnDisplays 判断窗口矩形在任意已连接显示器工作区内是否具备足够可见区域（至少露出可拖动标题区）。
+func isRectVisibleOnDisplays(rect mygo.Rectangle, displays []mygo.Display) bool {
+	if rect.Width <= 0 || rect.Height <= 0 || len(displays) == 0 {
+		return false
+	}
+	minVisibleW := min(100, rect.Width)
+	minVisibleH := min(50, rect.Height)
+	for _, d := range displays {
+		area := d.WorkArea
+		if area.Width <= 0 || area.Height <= 0 {
+			area = d.Bounds
+		}
+		if area.Width <= 0 || area.Height <= 0 {
+			continue
+		}
+		overlapW := min(area.X+area.Width, rect.X+rect.Width) - max(area.X, rect.X)
+		overlapH := min(area.Y+area.Height, rect.Y+rect.Height) - max(area.Y, rect.Y)
+		if overlapW >= minVisibleW && overlapH >= minVisibleH {
+			return true
+		}
+	}
+	return false
+}
+
+// decideMainWindowPlacement 决定主窗口打开前应保留当前位置、应用持久化的自定义位置，还是回退至托盘附近。
+func decideMainWindowPlacement(currentBounds mygo.Rectangle, savedPos *config.WindowPosition, alreadyPositioned, preferTrayIfUnset bool, displays []mygo.Display) mainWindowPlacementAction {
+	if savedPos != nil {
+		savedRect := mygo.Rectangle{
+			X:      savedPos.X,
+			Y:      savedPos.Y,
+			Width:  currentBounds.Width,
+			Height: currentBounds.Height,
+		}
+		if alreadyPositioned {
+			if isRectVisibleOnDisplays(currentBounds, displays) {
+				return placementKeepCurrent
+			}
+			if isRectVisibleOnDisplays(savedRect, displays) {
+				return placementApplySaved
+			}
+			return placementNearTray
+		}
+		// 跨重启首次展示：若 MyGo StateKey 已将窗口恢复到记忆坐标附近（含 Windows 多屏精准像素恢复）且可见，直接保留。
+		if isRectVisibleOnDisplays(currentBounds, displays) &&
+			!windowPositionMovedSignificantly(config.WindowPosition{X: currentBounds.X, Y: currentBounds.Y}, *savedPos, mainWindowMoveThreshold) {
+			return placementKeepCurrent
+		}
+		if isRectVisibleOnDisplays(savedRect, displays) {
+			return placementApplySaved
+		}
+		return placementNearTray
+	}
+	if preferTrayIfUnset {
+		return placementNearTray
+	}
+	if isRectVisibleOnDisplays(currentBounds, displays) {
+		return placementKeepCurrent
+	}
+	return placementNearTray
+}
+
+func (a *App) currentMainWindowBounds() mygo.Rectangle {
+	if a.win == nil {
+		return mygo.Rectangle{}
+	}
+	b := a.win.Bounds()
+	if b.Width <= 0 {
+		b.Width = 500
+	}
+	if b.Height <= 0 {
+		b.Height = 780
+	}
+	return b
+}
+
+func (a *App) setMainWindowPosition(x, y int) {
+	if a.win == nil {
+		return
+	}
+	a.programmaticMove = true
+	a.win.SetPosition(x, y)
+	actualX, actualY := a.win.Position()
+	a.lastProgrammaticPos = config.WindowPosition{X: actualX, Y: actualY}
+	a.hasLastProgrammaticPos = true
+	a.programmaticMove = false
+}
+
+func (a *App) prepareMainWindowPosition(preferTrayIfUnset bool) {
+	if a.win == nil || a.win.IsVisible() {
+		return
+	}
+	bounds := a.currentMainWindowBounds()
+	displays := mygo.Screen.Displays()
+	switch decideMainWindowPlacement(bounds, a.prefs.MainWindowPos, a.mainWindowPositioned, preferTrayIfUnset, displays) {
+	case placementKeepCurrent:
+		if !a.mainWindowPositioned && !a.hasLastProgrammaticPos && a.prefs.MainWindowPos == nil {
+			a.lastProgrammaticPos = config.WindowPosition{X: bounds.X, Y: bounds.Y}
+			a.hasLastProgrammaticPos = true
+		}
+	case placementApplySaved:
+		if a.prefs.MainWindowPos != nil {
+			a.setMainWindowPosition(a.prefs.MainWindowPos.X, a.prefs.MainWindowPos.Y)
+		}
+	case placementNearTray:
+		a.positionWindowNearTray()
+	}
+	a.mainWindowPositioned = true
+}
+
+func (a *App) recordMainWindowPositionFromBounds(bounds mygo.Rectangle, displays []mygo.Display) bool {
+	if !isRectVisibleOnDisplays(bounds, displays) {
+		return false
+	}
+	pos := config.WindowPosition{X: bounds.X, Y: bounds.Y}
+	if a.prefs.MainWindowPos == nil && a.hasLastProgrammaticPos &&
+		!windowPositionMovedSignificantly(pos, a.lastProgrammaticPos, mainWindowMoveThreshold) {
+		return false
+	}
+	if a.prefs.MainWindowPos != nil && *a.prefs.MainWindowPos == pos {
+		return false
+	}
+	cp := pos
+	a.prefs.MainWindowPos = &cp
+	a.winPosSaveMu.Lock()
+	latest := pos
+	a.winPosLatest = &latest
+	a.winPosDirty = true
+	a.winPosSaveMu.Unlock()
+	return true
+}
+
+func (a *App) handleMainWindowMove() {
+	if a.programmaticMove || a.quitting || a.win == nil || !a.win.IsVisible() || a.win.IsMinimized() {
+		return
+	}
+	if a.recordMainWindowPositionFromBounds(a.currentMainWindowBounds(), mygo.Screen.Displays()) {
+		a.scheduleSaveMainWindowPos()
+	}
+}
+
+func (a *App) captureMainWindowPosBeforeHide() {
+	if a.quitting || a.win == nil || !a.win.IsVisible() || a.win.IsMinimized() {
+		return
+	}
+	a.recordMainWindowPositionFromBounds(a.currentMainWindowBounds(), mygo.Screen.Displays())
+	a.flushMainWindowPos(false)
+}
+
+func (a *App) scheduleSaveMainWindowPos() {
+	if a.prefsPath == "" {
+		return
+	}
+	a.winPosSaveMu.Lock()
+	if a.winPosSaveTimer != nil {
+		a.winPosSaveTimer.Stop()
+	}
+	a.winPosSaveTimer = time.AfterFunc(mainWindowPosSaveDebounce, func() {
+		a.flushMainWindowPos(false)
+	})
+	a.winPosSaveMu.Unlock()
+}
+
+func (a *App) flushMainWindowPos(syncWrite bool) {
+	if a.prefsPath == "" {
+		return
+	}
+	a.winPosSaveMu.Lock()
+	if a.winPosSaveTimer != nil {
+		a.winPosSaveTimer.Stop()
+		a.winPosSaveTimer = nil
+	}
+	if !a.winPosDirty || a.winPosLatest == nil {
+		a.winPosSaveMu.Unlock()
+		return
+	}
+	a.winPosDirty = false
+	a.winPosSaveMu.Unlock()
+
+	writeLatest := func() {
+		if _, err := config.UpdateAppPrefs(a.prefsPath, func(p *config.AppPrefs) {
+			a.mergePendingWindowPos(p)
+		}); err != nil {
+			log.Printf("[app] 保存主窗口记忆位置失败: %v", err)
+		}
+	}
+
+	if syncWrite {
+		writeLatest()
+		return
+	}
+	go writeLatest()
+}
+
+// mergePendingWindowPos 将内存中最新记录的主窗口位置合并进即将落盘的 AppPrefs，
+// 防止其他偏好项并发写盘时把尚未防抖落盘的最新窗口位置覆盖回旧值。
+func (a *App) mergePendingWindowPos(p *config.AppPrefs) {
+	if p == nil {
+		return
+	}
+	a.winPosSaveMu.Lock()
+	if a.winPosLatest != nil {
+		cp := *a.winPosLatest
+		p.MainWindowPos = &cp
+		a.winPosDirty = false
+		if a.winPosSaveTimer != nil {
+			a.winPosSaveTimer.Stop()
+			a.winPosSaveTimer = nil
+		}
+	}
+	a.winPosSaveMu.Unlock()
 }
 
 func (a *App) positionWindowNearTray() {
 	if a.win == nil || a.tray == nil || a.tray.tray == nil {
 		return
 	}
-	winBounds := a.win.Bounds()
+	winBounds := a.currentMainWindowBounds()
 	winW, winH := winBounds.Width, winBounds.Height
-	if winW <= 0 {
-		winW = 500
-	}
-	if winH <= 0 {
-		winH = 780
-	}
 
 	trayRect := a.tray.tray.Bounds()
 	var display mygo.Display
@@ -597,7 +848,7 @@ func (a *App) positionWindowNearTray() {
 		workArea = display.Bounds
 	}
 	if x, y, ok := calcTrayPopoverPos(trayRect, workArea, winW, winH, runtime.GOOS); ok {
-		a.win.SetPosition(x, y)
+		a.setMainWindowPosition(x, y)
 	}
 }
 
@@ -676,8 +927,7 @@ func (a *App) openSettingsTab() {
 	if a.vm != nil {
 		a.vm.activeTab = 3
 	}
-	a.positionWindowNearTray()
-	a.showWindow()
+	a.showWindowWithPlacement(true)
 }
 
 func (a *App) refreshTrayMenu() {
@@ -698,6 +948,7 @@ func (a *App) setThemeMode(mode string) {
 	applyThemeSource(mode)
 	if updated, err := config.UpdateAppPrefs(a.prefsPath, func(p *config.AppPrefs) {
 		p.ThemeMode = mode
+		a.mergePendingWindowPos(p)
 	}); err == nil {
 		a.prefs = updated
 	}
@@ -951,6 +1202,7 @@ func (a *App) setShowTraySpeed(show bool) {
 	a.prefs.ShowTraySpeed = show
 	if updated, err := config.UpdateAppPrefs(a.prefsPath, func(p *config.AppPrefs) {
 		p.ShowTraySpeed = show
+		a.mergePendingWindowPos(p)
 	}); err == nil {
 		a.prefs = updated
 	}
