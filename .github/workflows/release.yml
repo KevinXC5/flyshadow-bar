@@ -9,6 +9,15 @@ on:
         description: 已存在的版本标签（例如 v0.2.0）
         required: true
         type: string
+      macos_runner:
+        description: macOS 构建运行器（遇到单池排队高峰时可切换）
+        required: false
+        default: macos-26
+        type: choice
+        options:
+          - macos-26
+          - macos-15
+          - macos-15-intel
 
 permissions:
   contents: read
@@ -150,7 +159,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macOS, os: macos-15, platform: "darwin/arm64,darwin/amd64" }
+          - { name: macOS, os: "${{ github.event.inputs.macos_runner || 'macos-26' }}", platform: "darwin/arm64,darwin/amd64" }
           - { name: Windows, os: ubuntu-latest, platform: "windows/amd64" }
     steps:
       - uses: actions/checkout@v7
