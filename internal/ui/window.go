@@ -91,6 +91,7 @@ type viewModel struct {
 	cliStatus           cliinstall.Status
 	cliStatusLoaded     bool
 	cliInstalling       bool
+	uiStyleOverride     string // 供离线单测与预览切换界面风格（smartisan / classic）；运行时留空读取 app.prefs
 	toastMsg            string
 	toastExpiresAt      time.Time
 	dismissActiveToasts bool
@@ -207,8 +208,11 @@ func (vm *viewModel) canInstallUpdate() bool {
 	return vm.updateCanReinstall && vm.hasSupersedingUpdate()
 }
 
-// palette 定义浅色 / 深色下的克制配色层次，主视觉为冷静的靛青蓝点缀。
+// palette 定义浅色 / 深色下的双风格配色层次：
+// smartisan=true 时采用锤子 OS 暖象牙纸白 / 纯正炭黑轻拟物色系；
+// smartisan=false 时完整保留原版冷静蓝灰现代简约色系。
 type palette struct {
+	smartisan     bool
 	canvas        ui.Color
 	card          ui.Color
 	cardElevated  ui.Color
@@ -231,59 +235,132 @@ type palette struct {
 	purpleSoft    ui.Color
 	pillBg        ui.Color
 	starGold      ui.Color
+	sm            smartisanStyle
 }
 
 func paletteFor(dark bool) palette {
+	return paletteForStyle(dark, true)
+}
+
+func paletteForStyle(dark, smartisan bool) palette {
+	sm := smartisanStyleFor(dark)
+	if !smartisan {
+		if dark {
+			return palette{
+				smartisan:     false,
+				canvas:        ui.Hex("#111318"),
+				card:          ui.Hex("#181c23"),
+				cardElevated:  ui.Hex("#1f242e"),
+				cardHover:     ui.Hex("#222834"),
+				cardSelected:  ui.RGBA(56, 139, 253, 0.14),
+				border:        ui.RGBA(255, 255, 255, 0.08),
+				borderStrong:  ui.RGBA(96, 165, 250, 0.42),
+				text:          ui.Hex("#f1f5f9"),
+				textSecondary: ui.Hex("#cbd5e1"),
+				textMuted:     ui.Hex("#8b97a8"),
+				accent:        ui.Hex("#4f8cff"),
+				accentSoft:    ui.RGBA(79, 140, 255, 0.18),
+				success:       ui.Hex("#34d399"),
+				successSoft:   ui.RGBA(52, 211, 153, 0.16),
+				warning:       ui.Hex("#fbbf24"),
+				warningSoft:   ui.RGBA(251, 191, 36, 0.16),
+				danger:        ui.Hex("#f87171"),
+				dangerSoft:    ui.RGBA(248, 113, 113, 0.16),
+				purple:        ui.Hex("#a78bfa"),
+				purpleSoft:    ui.RGBA(167, 139, 250, 0.16),
+				pillBg:        ui.RGBA(255, 255, 255, 0.06),
+				starGold:      ui.Hex("#fbbf24"),
+				sm:            sm,
+			}
+		}
+		return palette{
+			smartisan:     false,
+			canvas:        ui.Hex("#f5f7fb"),
+			card:          ui.Hex("#ffffff"),
+			cardElevated:  ui.Hex("#f8fafc"),
+			cardHover:     ui.Hex("#f1f5f9"),
+			cardSelected:  ui.RGBA(37, 99, 235, 0.08),
+			border:        ui.RGBA(15, 23, 42, 0.08),
+			borderStrong:  ui.RGBA(37, 99, 235, 0.35),
+			text:          ui.Hex("#0f172a"),
+			textSecondary: ui.Hex("#334155"),
+			textMuted:     ui.Hex("#64748b"),
+			accent:        ui.Hex("#2563eb"),
+			accentSoft:    ui.RGBA(37, 99, 235, 0.11),
+			success:       ui.Hex("#059669"),
+			successSoft:   ui.RGBA(5, 150, 105, 0.12),
+			warning:       ui.Hex("#d97706"),
+			warningSoft:   ui.RGBA(217, 119, 6, 0.12),
+			danger:        ui.Hex("#dc2626"),
+			dangerSoft:    ui.RGBA(220, 38, 38, 0.11),
+			purple:        ui.Hex("#7c3aed"),
+			purpleSoft:    ui.RGBA(124, 58, 237, 0.11),
+			pillBg:        ui.RGBA(15, 23, 42, 0.05),
+			starGold:      ui.Hex("#f59e0b"),
+			sm:            sm,
+		}
+	}
 	if dark {
 		return palette{
-			canvas:        ui.Hex("#111318"),
-			card:          ui.Hex("#181c23"),
-			cardElevated:  ui.Hex("#1f242e"),
-			cardHover:     ui.Hex("#222834"),
-			cardSelected:  ui.RGBA(56, 139, 253, 0.14),
-			border:        ui.RGBA(255, 255, 255, 0.08),
-			borderStrong:  ui.RGBA(96, 165, 250, 0.42),
-			text:          ui.Hex("#f1f5f9"),
-			textSecondary: ui.Hex("#cbd5e1"),
-			textMuted:     ui.Hex("#8b97a8"),
-			accent:        ui.Hex("#4f8cff"),
-			accentSoft:    ui.RGBA(79, 140, 255, 0.18),
-			success:       ui.Hex("#34d399"),
-			successSoft:   ui.RGBA(52, 211, 153, 0.16),
-			warning:       ui.Hex("#fbbf24"),
-			warningSoft:   ui.RGBA(251, 191, 36, 0.16),
-			danger:        ui.Hex("#f87171"),
-			dangerSoft:    ui.RGBA(248, 113, 113, 0.16),
+			smartisan:     true,
+			canvas:        ui.Hex("#1a1b1d"),
+			card:          ui.Hex("#25262a"),
+			cardElevated:  ui.Hex("#1c1d20"),
+			cardHover:     ui.Hex("#2d2f34"),
+			cardSelected:  ui.RGBA(92, 158, 255, 0.13),
+			border:        ui.RGBA(255, 255, 255, 0.085),
+			borderStrong:  ui.RGBA(92, 158, 255, 0.48),
+			text:          ui.Hex("#f0f0ee"),
+			textSecondary: ui.Hex("#b8b9be"),
+			textMuted:     ui.Hex("#7d7f86"),
+			accent:        ui.Hex("#5c9eff"),
+			accentSoft:    ui.RGBA(92, 158, 255, 0.17),
+			success:       ui.Hex("#34d382"),
+			successSoft:   ui.RGBA(52, 211, 130, 0.16),
+			warning:       ui.Hex("#f5b841"),
+			warningSoft:   ui.RGBA(245, 184, 65, 0.16),
+			danger:        ui.Hex("#ef5b5b"),
+			dangerSoft:    ui.RGBA(239, 91, 91, 0.16),
 			purple:        ui.Hex("#a78bfa"),
 			purpleSoft:    ui.RGBA(167, 139, 250, 0.16),
-			pillBg:        ui.RGBA(255, 255, 255, 0.06),
-			starGold:      ui.Hex("#fbbf24"),
+			pillBg:        ui.RGBA(255, 255, 255, 0.07),
+			starGold:      ui.Hex("#f5b841"),
+			sm:            sm,
 		}
 	}
 	return palette{
-		canvas:        ui.Hex("#f5f7fb"),
+		smartisan:     true,
+		canvas:        ui.Hex("#f1f0ec"),
 		card:          ui.Hex("#ffffff"),
-		cardElevated:  ui.Hex("#f8fafc"),
-		cardHover:     ui.Hex("#f1f5f9"),
-		cardSelected:  ui.RGBA(37, 99, 235, 0.08),
-		border:        ui.RGBA(15, 23, 42, 0.08),
-		borderStrong:  ui.RGBA(37, 99, 235, 0.35),
-		text:          ui.Hex("#0f172a"),
-		textSecondary: ui.Hex("#334155"),
-		textMuted:     ui.Hex("#64748b"),
-		accent:        ui.Hex("#2563eb"),
-		accentSoft:    ui.RGBA(37, 99, 235, 0.11),
-		success:       ui.Hex("#059669"),
-		successSoft:   ui.RGBA(5, 150, 105, 0.12),
-		warning:       ui.Hex("#d97706"),
-		warningSoft:   ui.RGBA(217, 119, 6, 0.12),
-		danger:        ui.Hex("#dc2626"),
-		dangerSoft:    ui.RGBA(220, 38, 38, 0.11),
+		cardElevated:  ui.Hex("#f4f3ef"),
+		cardHover:     ui.Hex("#ecebe5"),
+		cardSelected:  ui.RGBA(59, 130, 246, 0.08),
+		border:        ui.RGBA(42, 38, 32, 0.10),
+		borderStrong:  ui.RGBA(59, 130, 246, 0.42),
+		text:          ui.Hex("#1e1d1b"),
+		textSecondary: ui.Hex("#54524d"),
+		textMuted:     ui.Hex("#8a8780"),
+		accent:        ui.Hex("#3b82f6"),
+		accentSoft:    ui.RGBA(59, 130, 246, 0.11),
+		success:       ui.Hex("#22b567"),
+		successSoft:   ui.RGBA(34, 181, 103, 0.12),
+		warning:       ui.Hex("#d98a16"),
+		warningSoft:   ui.RGBA(217, 138, 22, 0.12),
+		danger:        ui.Hex("#d94646"),
+		dangerSoft:    ui.RGBA(217, 70, 70, 0.11),
 		purple:        ui.Hex("#7c3aed"),
 		purpleSoft:    ui.RGBA(124, 58, 237, 0.11),
-		pillBg:        ui.RGBA(15, 23, 42, 0.05),
-		starGold:      ui.Hex("#f59e0b"),
+		pillBg:        ui.RGBA(42, 38, 32, 0.06),
+		starGold:      ui.Hex("#d98a16"),
+		sm:            sm,
 	}
+}
+
+func (vm *viewModel) isSmartisan() bool {
+	if vm.uiStyleOverride != "" {
+		return config.NormalizeUIStyle(vm.uiStyleOverride) == config.UIStyleSmartisan
+	}
+	return config.NormalizeUIStyle(vm.currentPrefs().UIStyle) == config.UIStyleSmartisan
 }
 
 func (vm *viewModel) render(c *ui.Context) {
@@ -326,14 +403,27 @@ func (vm *viewModel) render(c *ui.Context) {
 	}
 
 	base := c.Theme()
-	p := paletteFor(base.Dark)
+	p := paletteForStyle(base.Dark, vm.isSmartisan())
 	themed := *base.WithAccent(p.accent)
 	themed.Background = p.canvas
-	themed.Radius = 9
+	themed.Surface = p.card
+	themed.SurfaceHover = p.cardHover
+	themed.SurfacePressed = p.cardElevated
+	themed.Border = p.border
+	themed.Text = p.text
+	themed.TextMuted = p.textMuted
+	themed.Radius = 8.5
+	if !p.smartisan {
+		themed.Radius = 9
+	}
 	themed.Spacing = 3.2
 	// 全局采用精致细滚动条，配合列表右侧外置槽道，绝不遮挡高亮卡片边框
-	thumbBase := ui.RGBA(15, 23, 42, 0.22)
-	thumbHover := ui.RGBA(15, 23, 42, 0.42)
+	thumbBase := ui.RGBA(42, 38, 32, 0.22)
+	thumbHover := ui.RGBA(42, 38, 32, 0.42)
+	if !p.smartisan {
+		thumbBase = ui.RGBA(15, 23, 42, 0.22)
+		thumbHover = ui.RGBA(15, 23, 42, 0.42)
+	}
 	if base.Dark {
 		thumbBase = ui.RGBA(255, 255, 255, 0.18)
 		thumbHover = ui.RGBA(255, 255, 255, 0.36)
@@ -348,9 +438,14 @@ func (vm *viewModel) render(c *ui.Context) {
 	}
 	c.SetTheme(&themed)
 
+	// 拟物风采用锤子三段式物理面板（独立额头顶栏 + 压纹中槽 + 极简底栏）；简约风保留原清爽直排布局
 	ui.Column(c).Fill().Background(p.canvas).Children(func() {
 		vm.renderTitleBar(c, p)
-		ui.Column(c).Grow(1).Padding(4, 14, 12, 14).Gap(9).Children(func() {
+		padTop, padBottom, bodyGap := float32(8), float32(8), float32(8)
+		if !p.smartisan {
+			padTop, padBottom, bodyGap = 4, 12, 9
+		}
+		applySmartisanCanvas(ui.Column(c).Grow(1).Padding(padTop, 14, padBottom, 14).Gap(bodyGap), p).Children(func() {
 			vm.renderUpdateTopBanner(c, p)
 			vm.renderCompactOverview(c, p)
 			switch vm.activeTab {
@@ -364,6 +459,9 @@ func (vm *viewModel) render(c *ui.Context) {
 				vm.renderSettingsView(c, p)
 			}
 		})
+		if p.smartisan {
+			vm.renderFooterBar(c, p)
+		}
 	})
 
 	vm.renderSubscribeModal(c, p)
@@ -373,65 +471,121 @@ func (vm *viewModel) render(c *ui.Context) {
 
 func (vm *viewModel) renderTitleBar(c *ui.Context, p palette) {
 	bar := c.TitleBar()
-	h := max(bar.Height, 40)
+	minH := float32(42)
+	if !p.smartisan {
+		minH = 40
+	}
+	h := max(bar.Height, minH)
 	winW, _ := c.Size()
 	narrow := winW > 0 && winW < 470
 	// 与下方主内容区左右 14px 内边距保持严格像素对齐
 	leftPad := max(bar.Left+12, 14)
 	rightPad := max(bar.Right+12, 14)
 	gap := float32(6)
-	segPadX := float32(0) // 0 表示使用默认舒适内边距
+	segPadX := float32(8.5)
 	if narrow {
 		gap = 4
-		segPadX = 8
+		segPadX = 6.5
 	}
 
-	ui.Row(c).Height(h).Padding(0, rightPad, 0, leftPad).AlignItems(ui.Center).Gap(6).
-		DragWindow().Children(func() {
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			if logo := appLogoBitmap(); logo != nil {
-				ui.Image(c, logo).Size(20, 20).Fit(ui.Contain)
-			}
-			ui.Text(c, "FlyShadow Bar").FontSize(13).Bold().TextColor(p.text).NoWrap()
+	renderRow := func() {
+		ui.Row(c).Height(h).Padding(0, rightPad, 0, leftPad).AlignItems(ui.Center).Gap(6).
+			DragWindow().Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
+				if logo := appLogoBitmap(); logo != nil {
+					ui.Image(c, logo).Size(20, 20).Fit(ui.Contain)
+				}
+				ui.Text(c, "FlyShadow Bar").FontSize(13).Bold().TextColor(p.text).NoWrap()
+			})
+			ui.Spacer(c)
+			ui.Row(c).AlignItems(ui.Center).Gap(gap).Children(func() {
+				prevTab := vm.activeTab
+				if renderSegmentedWithPadX(c.Key("nav-tabs"), p, &vm.activeTab, segPadX, "节点", "规则", "连接", "设置").Changed() {
+					if vm.activeTab != 2 {
+						vm.connSortMenuOpen = false
+					}
+					if vm.activeTab == 2 && prevTab != 2 && vm.app != nil {
+						go vm.app.refreshConnections()
+					}
+				}
+
+				captureOn := vm.snap.CaptureEnabled
+				capTip := "打开抓包分析窗口（查看 HTTP/HTTPS/UDP 请求详情）"
+				capFg, capBg, capBorder := p.accent, p.accentSoft, p.borderStrong
+				if captureOn {
+					capTip = "抓包录制中 · 点击打开抓包分析窗口"
+					capFg, capBg, capBorder = p.danger, p.dangerSoft, p.danger
+				}
+				if renderToolbarIconBtn(c, p, "btn-titlebar-capture", "抓包分析", capTip, svgActivity, captureOn, capFg, capBg, capBorder, false) && vm.app != nil {
+					vm.app.openCaptureWindow("")
+				}
+
+				pinned := vm.isWindowPinned()
+				pinIcon := svgPin
+				pinTip := "置顶窗口（切换应用时不自动收起）"
+				if pinned {
+					pinIcon = svgPinFilled
+					pinTip = "取消置顶（恢复失焦自动收起）"
+				}
+				if renderToolbarIconBtn(c, p, "btn-pin-window", "置顶窗口", pinTip, pinIcon, pinned, p.accent, p.accentSoft, p.borderStrong, false) {
+					vm.toggleWindowPinned()
+				}
+			})
 		})
-		ui.Spacer(c)
-		ui.Row(c).AlignItems(ui.Center).Gap(gap).Children(func() {
-			prevTab := vm.activeTab
-			if renderSegmentedWithPadX(c.Key("nav-tabs"), p, &vm.activeTab, segPadX, "节点", "规则", "连接", "设置").Changed() {
-				if vm.activeTab != 2 {
-					vm.connSortMenuOpen = false
-				}
-				if vm.activeTab == 2 && prevTab != 2 && vm.app != nil {
-					go vm.app.refreshConnections()
-				}
-			}
+	}
 
-			captureOn := vm.snap.CaptureEnabled
-			capTip := "打开抓包分析窗口（查看 HTTP/HTTPS/UDP 请求详情）"
-			capFg, capBg, capBorder := p.accent, p.accentSoft, p.borderStrong
-			if captureOn {
-				capTip = "抓包录制中 · 点击打开抓包分析窗口"
-				capFg, capBg, capBorder = p.danger, p.dangerSoft, p.danger
-			}
-			if renderToolbarIconBtn(c, p, "btn-titlebar-capture", "抓包分析", capTip, svgActivity, captureOn, capFg, capBg, capBorder, false) && vm.app != nil {
-				vm.app.openCaptureWindow("")
-			}
+	if !p.smartisan {
+		renderRow()
+		return
+	}
 
-			pinned := vm.isWindowPinned()
-			pinIcon := svgPin
-			pinTip := "置顶窗口（切换应用时不自动收起）"
-			if pinned {
-				pinIcon = svgPinFilled
-				pinTip = "取消置顶（恢复失焦自动收起）"
+	ui.Column(c).LinearGradient(ui.LinearGradient{
+		From:  p.sm.chromeTopFrom,
+		To:    p.sm.chromeTopTo,
+		Angle: 180,
+	}).InsetShadow(0, 1, 0, 0, p.sm.chromeHighlight).
+		Shadow(0, 1, 3, 0, p.sm.cardShadow).Children(func() {
+		renderRow()
+		ui.Box(c).Height(1).Background(p.sm.chromeDivider)
+	})
+}
+
+// renderFooterBar 绘制锤子风格极简底部状态栏（右侧等宽显示版本号与快捷入口按钮）。
+func (vm *viewModel) renderFooterBar(c *ui.Context, p palette) {
+	snap := vm.snap
+	ui.Column(c).LinearGradient(ui.LinearGradient{
+		From:  p.sm.chromeBottomFrom,
+		To:    p.sm.chromeBottomTo,
+		Angle: 180,
+	}).Children(func() {
+		ui.Box(c).Height(1).Background(p.sm.chromeDivider)
+		ui.Row(c).Height(30).Padding(0, 14).AlignItems(ui.Center).Gap(8).
+			InsetShadow(0, 1, 0, 0, p.sm.chromeHighlight).Children(func() {
+			ui.Spacer(c)
+
+			verStr := nonEmpty(snap.AppVersion, version.Version)
+			if verStr != "" && !strings.HasPrefix(verStr, "v") && verStr != "dev" {
+				verStr = "v" + verStr
 			}
-			if renderToolbarIconBtn(c, p, "btn-pin-window", "置顶窗口", pinTip, pinIcon, pinned, p.accent, p.accentSoft, p.borderStrong, false) {
-				vm.toggleWindowPinned()
+			ui.Text(c, verStr).FontSize(11).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
+
+			moreBtn := ui.ButtonBase(c.Key("btn-footer-settings")).Size(26, 20).AlignItems(ui.Center).Center().
+				Cursor(ui.CursorPointer).Label("更多设置").Tooltip("前往设置与更新")
+			applySmartisanButton(moreBtn, p, 5.5, moreBtn.Hovered())
+			moreBtn.Children(func() {
+				ui.Text(c, "···").FontSize(11).Bold().TextColor(p.textSecondary).NoWrap()
+			})
+			if moreBtn.Clicked() {
+				vm.activeTab = 3
+				vm.connSortMenuOpen = false
 			}
 		})
 	})
 }
 
-// renderCompactOverview 紧凑高密度顶部概览区：当前节点 + 实时速率折线图 + 订阅流量卡 + 模式与快捷开关。
+// renderCompactOverview 顶部核心概览区：
+// 拟物风呈双层硬件面板（圆形状态徽章 + 蓝灯拨动开关 + 一体化双联精密仪表视窗 + 灰调底槽机械按键）；
+// 简约风完整保留原版清爽单卡布局（状态胶囊 + 方框电源键 + 双并排圆角卡片 + 柔色块 Bento 卡片）。
 func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 	snap := vm.snap
 	nodeName := "未选择节点"
@@ -439,72 +593,12 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 		nodeName = snap.CurrentNode.DisplayName
 	}
 
-	ui.Column(c).Padding(11, 12).Gap(9).Radius(13).
-		Background(p.card).Border(1, p.border).
-		Shadow(0, 1, 6, 0, ui.RGBA(0, 0, 0, 0.04)).Children(func() {
+	isConnected := snap.State == engine.StateConnected
+	isConnecting := snap.State == engine.StateConnecting
 
-		// 第一行：状态胶囊 + 当前节点名 + 协议标签 + 电源主开关
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
-				renderPill(c, StateLabel(snap.State), stateDotColor(snap.State, p), stateBgColor(snap.State, p))
-				ui.Text(c, nodeName).Grow(1).FontSize(14).Bold().TextColor(p.text).Ellipsis("…")
-				if snap.EffectiveTransport.EnableQuic {
-					renderMiniTag(c, "UDP加速", p.success, p.successSoft)
-				}
-				if snap.EffectiveTransport.EnableNativeUDP {
-					renderMiniTag(c, "UDP", p.purple, p.purpleSoft)
-				}
-			})
-
-			if snap.State == engine.StateConnected || snap.State == engine.StateConnecting {
-				pwrBtn := ui.Box(c.Key("btn-disconnect")).Size(32, 32).Radius(9.5).Center().
-					Background(p.dangerSoft).Border(1, p.danger).Cursor(ui.CursorPointer).
-					Label("断开").Tooltip("断开")
-				if pwrBtn.Hovered() {
-					pwrBtn.Background(p.danger)
-					pwrBtn.Children(func() {
-						ui.Icon(c, svgPower).Size(15, 15).TextColor(ui.Hex("#ffffff"))
-					})
-				} else {
-					pwrBtn.Children(func() {
-						ui.Icon(c, svgPower).Size(15, 15).TextColor(p.danger)
-					})
-				}
-				if pwrBtn.Clicked() {
-					vm.runAsync(func() error { return vm.app.eng.Disconnect() }, "已断开")
-				}
-			} else {
-				pwrBtn := ui.Box(c.Key("btn-connect")).Size(32, 32).Radius(9.5).Center().
-					Background(p.accent).Cursor(ui.CursorPointer).
-					Label("连接").Tooltip("连接")
-				if pwrBtn.Hovered() {
-					pwrBtn.Opacity(0.9)
-				}
-				pwrBtn.Children(func() {
-					ui.Icon(c, svgPower).Size(15, 15).TextColor(ui.Hex("#ffffff"))
-				})
-				if pwrBtn.Clicked() {
-					vm.runAsync(func() error { return vm.app.eng.Connect() }, "")
-				}
-			}
-		})
-
-		if snap.State == engine.StateError && snap.LastError != "" {
-			ui.Row(c).Padding(5, 8).Radius(7).Background(p.dangerSoft).Children(func() {
-				ui.Text(c, snap.LastError).FontSize(11).TextColor(p.danger).Wrap()
-			})
-		}
-
-		// 第二行：实时速率折线图（左宽）与订阅流量卡（右窄）并排等高展示
-		ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
-			vm.renderSpeedChart(c, p, snap)
-			vm.renderSubscriptionCard(c, p, snap)
-		})
-
-		// 第三行：代理模式三等分切换栏
+	renderQuickControls := func() {
 		vm.renderModeBar(c, p, snap.ModeCode)
 
-		// 第四行：一行 4 联单行横向居中快捷卡片（各自专属高亮色，开启高亮、关闭置灰）
 		isDark := c.Theme().Dark
 		tileColor := func(darkHex, lightHex string, darkAlpha, lightAlpha float32) (ui.Color, ui.Color) {
 			if isDark {
@@ -514,10 +608,16 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 			col := ui.Hex(lightHex)
 			return col, col.Alpha(lightAlpha)
 		}
-		sysColor, sysSoft := tileColor("#60a5fa", "#2563eb", 0.15, 0.10)       // 靛蓝
-		tunColor, tunSoft := tileColor("#fbbf24", "#d97706", 0.14, 0.11)       // 琥珀橙
-		udpColor, udpSoft := tileColor("#34d399", "#059669", 0.14, 0.10)       // 翡翠绿
-		nativeColor, nativeSoft := tileColor("#a78bfa", "#7c3aed", 0.15, 0.10) // 紫罗兰
+		sysColor, sysSoft := tileColor("#5c9eff", "#3b82f6", 0.14, 0.09)
+		tunColor, tunSoft := tileColor("#f5b841", "#d98a16", 0.14, 0.10)
+		udpColor, udpSoft := tileColor("#34d382", "#22b567", 0.14, 0.09)
+		nativeColor, nativeSoft := tileColor("#a78bfa", "#7c3aed", 0.14, 0.09)
+		if !p.smartisan {
+			sysColor, sysSoft = tileColor("#60a5fa", "#2563eb", 0.15, 0.10)
+			tunColor, tunSoft = tileColor("#fbbf24", "#d97706", 0.14, 0.11)
+			udpColor, udpSoft = tileColor("#34d399", "#059669", 0.14, 0.10)
+			nativeColor, nativeSoft = tileColor("#a78bfa", "#7c3aed", 0.15, 0.10)
+		}
 
 		ui.Row(c).Gap(6).AlignItems(ui.Stretch).Children(func() {
 			sysTip := "点击开启系统代理（HTTP / HTTPS / SOCKS5）"
@@ -580,12 +680,14 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 			} else if udpActive {
 				udpTip = "UDP 加速已开启，点击关闭"
 			}
+			udpPowered := isConnected && udpActive
 			vm.renderQuickTile(c, p, quickTileSpec{
 				key:         "qt-udp",
 				label:       "UDP 加速",
 				tooltip:     udpTip,
 				icon:        svgWideUDPBoost,
 				active:      udpActive,
+				unpowered:   p.smartisan && udpActive && !udpPowered,
 				unsupported: !udpSupported,
 				activeColor: udpColor,
 				activeSoft:  udpSoft,
@@ -611,12 +713,14 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 			} else if nativeActive {
 				nativeTip = "原生 UDP 转发已开启，点击关闭"
 			}
+			nativePowered := isConnected && nativeActive
 			vm.renderQuickTile(c, p, quickTileSpec{
 				key:         "qt-native",
 				label:       "原生 UDP",
 				tooltip:     nativeTip,
 				icon:        svgWideNativeUDP,
 				active:      nativeActive,
+				unpowered:   p.smartisan && nativeActive && !nativePowered,
 				unsupported: !nativeSupported,
 				activeColor: nativeColor,
 				activeSoft:  nativeSoft,
@@ -630,17 +734,188 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 				},
 			})
 		})
+	}
+
+	if !p.smartisan {
+		// 经典简约风格：原版紧凑高密度单层概览卡
+		ui.Column(c).Padding(11, 12).Gap(9).Radius(13).
+			Background(p.card).Border(1, p.border).
+			Shadow(0, 1, 6, 0, ui.RGBA(0, 0, 0, 0.04)).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
+					renderPill(c, p, StateLabel(snap.State), stateDotColor(snap.State, p), stateBgColor(snap.State, p))
+					ui.Text(c, nodeName).Grow(1).FontSize(14).Bold().TextColor(p.text).Ellipsis("…")
+					if snap.EffectiveTransport.EnableQuic {
+						renderMiniTag(c, p, "UDP加速", p.success, p.successSoft)
+					}
+					if snap.EffectiveTransport.EnableNativeUDP {
+						renderMiniTag(c, p, "UDP", p.purple, p.purpleSoft)
+					}
+				})
+
+				if isConnected || isConnecting {
+					pwrBtn := ui.Box(c.Key("btn-disconnect")).Size(32, 32).Radius(9.5).Center().
+						Background(p.dangerSoft).Border(1, p.danger).Cursor(ui.CursorPointer).
+						Label("断开").Tooltip("断开")
+					if pwrBtn.Hovered() {
+						pwrBtn.Background(p.danger)
+						pwrBtn.Children(func() {
+							ui.Icon(c, svgPower).Size(15, 15).TextColor(ui.Hex("#ffffff"))
+						})
+					} else {
+						pwrBtn.Children(func() {
+							ui.Icon(c, svgPower).Size(15, 15).TextColor(p.danger)
+						})
+					}
+					if pwrBtn.Clicked() {
+						vm.runAsync(func() error { return vm.app.eng.Disconnect() }, "已断开")
+					}
+				} else {
+					pwrBtn := ui.Box(c.Key("btn-connect")).Size(32, 32).Radius(9.5).Center().
+						Background(p.accent).Cursor(ui.CursorPointer).
+						Label("连接").Tooltip("连接")
+					if pwrBtn.Hovered() {
+						pwrBtn.Opacity(0.9)
+					}
+					pwrBtn.Children(func() {
+						ui.Icon(c, svgPower).Size(15, 15).TextColor(ui.Hex("#ffffff"))
+					})
+					if pwrBtn.Clicked() {
+						vm.runAsync(func() error { return vm.app.eng.Connect() }, "")
+					}
+				}
+			})
+
+			if snap.State == engine.StateError && snap.LastError != "" {
+				ui.Row(c).Padding(5, 8).Radius(7).Background(p.dangerSoft).Children(func() {
+					ui.Text(c, snap.LastError).FontSize(11).TextColor(p.danger).Wrap()
+				})
+			}
+
+			ui.Row(c).Gap(8).AlignItems(ui.Stretch).Children(func() {
+				vm.renderSpeedChart(c, p, snap)
+				vm.renderSubscriptionCard(c, p, snap)
+			})
+
+			renderQuickControls()
+		})
+		return
+	}
+
+	stateFg := stateDotColor(snap.State, p)
+	stateBg := stateBgColor(snap.State, p)
+	stateBorder := stateFg.Alpha(0.28)
+	if snap.State == engine.StateDisconnected {
+		stateBorder = p.border
+	}
+
+	applySmartisanCard(ui.Column(c).Clip(), p, 13).Children(func() {
+		// 上层明亮主面板
+		ui.Column(c).Padding(9.5, 12, 8.5, 12).Gap(7.5).Children(func() {
+			// 第一行：通/断电圆形硬件徽章 + 节点主标题与状态铭牌 + 经典锤子蓝灯主开关
+			ui.Row(c).AlignItems(ui.Center).Gap(9).Children(func() {
+				renderStateHardwareBadge(c, p, snap.State)
+
+				ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Gap(6).Children(func() {
+					nameColor := p.textSecondary
+					if isConnected {
+						nameColor = p.text
+					}
+					ui.Text(c, nodeName).FontSize(14).Bold().TextColor(nameColor).Ellipsis("…")
+
+					// 拟物状态胶囊铭牌（带细色边与顶边微高光）
+					hi := ui.RGBA(255, 255, 255, 0.72)
+					if p.sm.dark {
+						hi = ui.RGBA(255, 255, 255, 0.08)
+					}
+					ui.Row(c).Shrink(0).Padding(1.5, 7).Radius(99).
+						Background(stateBg).Border(0.75, stateBorder).
+						InsetShadow(0, 1, 0, 0, hi).
+						AlignItems(ui.Center).Gap(4).Children(func() {
+						if isConnected {
+							renderStatusLed(c, stateFg, 5, true)
+						} else if snap.State == engine.StateDisconnected {
+							ui.Box(c).Size(5, 5).Radius(99).Border(1.2, p.textMuted)
+						} else {
+							renderStatusLed(c, stateFg, 5, false)
+						}
+						ui.Text(c, StateLabel(snap.State)).FontSize(10).Bold().TextColor(stateFg).NoWrap()
+					})
+				})
+
+				connectedOrConnecting := isConnected || isConnecting
+				swVal := connectedOrConnecting
+				swLabel := "连接"
+				swTip := "开启代理连接"
+				if connectedOrConnecting {
+					swLabel = "断开"
+					swTip = "断开当前代理连接"
+				}
+				if renderSmartisanSwitch(c, p, "btn-main-power-sw", swLabel, swTip, &swVal, false).Changed() {
+					if swVal {
+						vm.runAsync(func() error { return vm.app.eng.Connect() }, "")
+					} else {
+						vm.runAsync(func() error { return vm.app.eng.Disconnect() }, "已断开")
+					}
+				}
+			})
+
+			if snap.State == engine.StateError && snap.LastError != "" {
+				ui.Row(c).Padding(5, 8).Radius(7).Background(p.dangerSoft).Border(1, p.danger.Alpha(0.25)).Children(func() {
+					ui.Text(c, snap.LastError).FontSize(11).TextColor(p.danger).Wrap()
+				})
+			}
+
+			// 第二行：一体化双联精密仪表视窗（左：示波刻度速率仪 | 右：机械分段流量计量表）
+			vm.renderInstrumentBay(c, p, snap)
+		})
+
+		// 上下分层精密细线
+		renderSmartisanDivider(c, p)
+
+		// 下层微灰仪表控制槽：代理模式切换 + 四联物理快捷键帽
+		ui.Column(c).Padding(7.5, 12, 8.5, 12).Gap(6.5).Background(p.sm.cardFooterBg).Children(func() {
+			renderQuickControls()
+		})
 	})
 }
 
-// renderSpeedChart 绘制实时上下行速率折线面积图，顶部紧凑显示实时速率与延迟。
+// renderInstrumentBay 绘制嵌在主卡片内的一体化双联精密仪表视窗：
+// 整体为微凹玻璃仪表槽，中间以 1px 精密竖隔板分为左侧示波刻度速率仪与右侧机械分段流量计量表。
+func (vm *viewModel) renderInstrumentBay(c *ui.Context, p palette, snap engine.Snapshot) {
+	bayBg := ui.Hex("#f4f3ee")
+	bayInset := ui.RGBA(32, 28, 20, 0.065)
+	bayBottomHi := ui.RGBA(255, 255, 255, 0.85)
+	if p.sm.dark {
+		bayBg = ui.Hex("#17181b")
+		bayInset = ui.RGBA(0, 0, 0, 0.52)
+		bayBottomHi = ui.RGBA(255, 255, 255, 0.045)
+	}
+
+	ui.Row(c).Radius(10).Clip().
+		Background(bayBg).
+		Border(1, p.sm.wellBorder).
+		InsetShadow(0, 1.5, 3.5, 0, bayInset).
+		InsetShadow(0, -1, 0, 0, bayBottomHi).
+		AlignItems(ui.Stretch).Children(func() {
+		vm.renderSpeedChart(c, p, snap)
+		// 中间精密玻璃竖隔板
+		ui.Box(c).Width(1).Margin(7, 0).Background(p.sm.cardDivider)
+		vm.renderSubscriptionCard(c, p, snap)
+	})
+}
+
+// renderSpeedChart 绘制左侧实时示波刻度速率仪（逻辑保持不变，支持任意连接态实时展示速率与延迟）。
 func (vm *viewModel) renderSpeedChart(c *ui.Context, p palette, snap engine.Snapshot) {
 	pingVal := "--"
+	var pingMs int64
 	if snap.State == engine.StateConnected {
 		if snap.TunnelPingMs > 0 {
-			pingVal = fmt.Sprintf("%d ms", snap.TunnelPingMs)
+			pingMs = int64(snap.TunnelPingMs)
+			pingVal = fmt.Sprintf("%d ms", pingMs)
 		} else if snap.CurrentNode != nil && snap.CurrentNode.DelayMs > 0 {
-			pingVal = fmt.Sprintf("%d ms", snap.CurrentNode.DelayMs)
+			pingMs = snap.CurrentNode.DelayMs
+			pingVal = fmt.Sprintf("%d ms", pingMs)
 		}
 	}
 
@@ -675,37 +950,91 @@ func (vm *viewModel) renderSpeedChart(c *ui.Context, p palette, snap engine.Snap
 		ysUp[i] = float32(min(1.0, max(0.0, float64(s.UploadBps)/peak)))
 	}
 
-	ui.Column(c).Grow(1).MinWidth(0).Padding(8, 10, 7, 10).Gap(5).Radius(9.5).
-		Background(p.cardElevated).Border(1, p.border).Children(func() {
-		// 顶部实时读数行
-		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(99).Background(p.accent)
-				ui.Text(c, "↓ "+FormatSpeed(snap.DownloadSpeedBps)).FontSize(11).Bold().TextColor(p.textSecondary).NoWrap()
+	pingCol := p.textMuted
+	if pingMs > 0 {
+		switch {
+		case pingMs < 120:
+			pingCol = p.success
+		case pingMs < 280:
+			pingCol = p.warning
+		default:
+			pingCol = p.danger
+		}
+	}
+
+	col := ui.Column(c).Grow(1).MinWidth(0).Padding(8, 10, 7, 10).Gap(5)
+	if !p.smartisan {
+		col.Radius(9.5).Background(p.cardElevated).Border(1, p.border)
+	}
+	col.Children(func() {
+		// 顶部仪器数字读数行：显式固定 Height(20)，与右舱 20x20 图标微键严格处于同一水平中轴线
+		ui.Row(c).Height(20).AlignItems(ui.Center).Gap(7).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(3.5).Children(func() {
+				renderStatusLed(c, p.accent, 5, p.smartisan && snap.DownloadSpeedBps > 0)
+				ui.Text(c, "↓ "+FormatSpeed(snap.DownloadSpeedBps)).FontSize(11).Bold().
+					FontFeatures("tnum").TextColor(p.text).NoWrap()
 			})
-			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
-				ui.Box(c).Size(6, 6).Radius(99).Background(p.success)
-				ui.Text(c, "↑ "+FormatSpeed(snap.UploadSpeedBps)).FontSize(11).TextColor(p.textSecondary).NoWrap()
+			ui.Row(c).AlignItems(ui.Center).Gap(3.5).Children(func() {
+				renderStatusLed(c, p.success, 5, p.smartisan && snap.UploadSpeedBps > 0)
+				ui.Text(c, "↑ "+FormatSpeed(snap.UploadSpeedBps)).FontSize(10.5).
+					FontFeatures("tnum").TextColor(p.textSecondary).NoWrap()
 			})
 			ui.Spacer(c)
-			ui.Text(c, pingVal).FontSize(10.5).TextColor(p.textMuted).NoWrap().Tooltip("隧道延迟")
+			if p.smartisan {
+				// 拟物微凹延迟刻录铭牌
+				ui.Row(c).Height(18).Padding(0, 5.5).Radius(4.5).Background(p.pillBg).
+					Border(0.75, p.sm.cardDivider).
+					InsetShadow(0, 0.8, 1.5, 0, p.sm.wellInsetShadow).
+					AlignItems(ui.Center).Tooltip("隧道延迟").Children(func() {
+					ui.Text(c, pingVal).FontSize(10).Bold().FontFeatures("tnum").TextColor(pingCol).NoWrap()
+				})
+			} else {
+				ui.Text(c, pingVal).FontSize(10.5).FontFeatures("tnum").TextColor(p.textMuted).NoWrap().Tooltip("隧道延迟")
+			}
 		})
 
-		// 折线面积图画布（随右侧卡片等高舒展）
-		ui.Box(c).Grow(1).MinHeight(46).Draw(func(pt *ui.Painter, r ui.Rect) {
-			if r.W <= 2 || r.H <= 2 {
+		// 精密示波器网格 + 底部标尺刻度（拟物风）+ 双通道实时曲线
+		ui.Box(c).Grow(1).MinHeight(50).Draw(func(pt *ui.Painter, r ui.Rect) {
+			if r.W <= 4 || r.H <= 6 {
 				return
 			}
-			// 留出上下 2px 呼吸边距，防止顶部峰值描边被裁切
-			plot := ui.Rect{X: r.X, Y: r.Y + 2, W: r.W, H: r.H - 4}
-			gridColor := p.border
-			pt.Line(plot.X, plot.Y+plot.H*0.5, plot.X+plot.W, plot.Y+plot.H*0.5, 0.75, gridColor)
-			pt.Line(plot.X, plot.Y+plot.H, plot.X+plot.W, plot.Y+plot.H, 0.75, gridColor)
+			plot := ui.Rect{X: r.X + 1, Y: r.Y + 3, W: r.W - 4, H: r.H - 8}
+			if !p.smartisan {
+				plot = ui.Rect{X: r.X, Y: r.Y + 2, W: r.W, H: r.H - 4}
+			}
+			if plot.W <= 2 || plot.H <= 2 {
+				return
+			}
 
-			// 下行面积 + 主折线（靛青蓝）
+			if p.smartisan {
+				gridSub := p.sm.cardDivider.Alpha(0.7)
+				gridBase := p.sm.cardDivider
+				pt.Line(plot.X, plot.Y, plot.X+plot.W, plot.Y, 0.7, gridSub)
+				pt.Line(plot.X, plot.Y+plot.H*0.5, plot.X+plot.W, plot.Y+plot.H*0.5, 0.7, gridSub)
+				pt.Line(plot.X, plot.Y+plot.H, plot.X+plot.W, plot.Y+plot.H, 0.85, gridBase)
+
+				const ticks = 12
+				tickCol := p.textMuted.Alpha(0.28)
+				majorCol := p.textMuted.Alpha(0.45)
+				for i := 0; i <= ticks; i++ {
+					tx := plot.X + plot.W*float32(i)/float32(ticks)
+					tickH := float32(2.2)
+					col := tickCol
+					if i%4 == 0 {
+						tickH = 3.5
+						col = majorCol
+					}
+					pt.Line(tx, plot.Y+plot.H+1, tx, plot.Y+plot.H+1+tickH, 0.8, col)
+				}
+			} else {
+				gridColor := p.border
+				pt.Line(plot.X, plot.Y+plot.H*0.5, plot.X+plot.W, plot.Y+plot.H*0.5, 0.75, gridColor)
+				pt.Line(plot.X, plot.Y+plot.H, plot.X+plot.W, plot.Y+plot.H, 0.75, gridColor)
+			}
+
 			if areaDown := chart.Area(plot, xs, nil, ysDown, chart.CurveMonotone); areaDown != nil {
 				pt.FillPathGradient(areaDown, ui.LinearGradient{
-					From:  p.accent.Alpha(0.24),
+					From:  p.accent.Alpha(0.22),
 					To:    p.accent.Alpha(0.01),
 					Angle: 180,
 				})
@@ -714,7 +1043,6 @@ func (vm *viewModel) renderSpeedChart(c *ui.Context, p palette, snap engine.Snap
 				pt.StrokePath(lineDown, 1.6, p.accent)
 			}
 
-			// 上行面积 + 细折线（翡翠绿）
 			if areaUp := chart.Area(plot, xs, nil, ysUp, chart.CurveMonotone); areaUp != nil {
 				pt.FillPathGradient(areaUp, ui.LinearGradient{
 					From:  p.success.Alpha(0.14),
@@ -725,56 +1053,102 @@ func (vm *viewModel) renderSpeedChart(c *ui.Context, p palette, snap engine.Snap
 			if lineUp := chart.Line(plot, xs, ysUp, chart.CurveMonotone); lineUp != nil {
 				pt.StrokePath(lineUp, 1.25, p.success)
 			}
+
+			if p.smartisan {
+				drawTracerDot := func(normY float32, col ui.Color) {
+					cx := plot.X + plot.W
+					cy := plot.Y + (1-normY)*plot.H
+					pt.Fill(ui.Rect{X: cx - 4.5, Y: cy - 4.5, W: 9, H: 9}, col.Alpha(0.24), 99)
+					pt.Fill(ui.Rect{X: cx - 2.4, Y: cy - 2.4, W: 4.8, H: 4.8}, col, 99)
+					pt.Fill(ui.Rect{X: cx - 1, Y: cy - 1, W: 2, H: 2}, ui.Hex("#ffffff").Alpha(0.9), 99)
+				}
+				if snap.UploadSpeedBps > 0 {
+					drawTracerDot(ysUp[n-1], p.success)
+				}
+				if snap.DownloadSpeedBps > 0 {
+					drawTracerDot(ysDown[n-1], p.accent)
+				}
+			}
 		})
 	})
 }
 
-// renderSubscriptionCard 右侧紧凑订阅流量卡，与左侧实时速率图并排等高。
+// renderSubscriptionCard 绘制右侧机械分段流量计量舱（拟物风）或清爽订阅流量卡（简约风）。
 func (vm *viewModel) renderSubscriptionCard(c *ui.Context, p palette, snap engine.Snapshot) {
-	ui.Column(c).Width(176).Padding(8, 10, 7, 10).Gap(5).Radius(9.5).
-		Background(p.cardElevated).Border(1, p.border).Children(func() {
-		// 第一行：VIP 徽标 / 标题 + 订阅密码设置与同步图标按钮
-		ui.Row(c).AlignItems(ui.Center).Gap(3).Children(func() {
+	colW := float32(186)
+	if !p.smartisan {
+		colW = 176
+	}
+	col := ui.Column(c).Width(colW).Padding(8, 10, 7, 10).Gap(5.5)
+	if !p.smartisan {
+		col.Radius(9.5).Background(p.cardElevated).Border(1, p.border)
+	}
+	col.Children(func() {
+		// 第一行：固定 Height(20)，与左舱速率/延迟读数行严格水平对齐
+		ui.Row(c).Height(20).AlignItems(ui.Center).Gap(4).Children(func() {
 			if snap.Traffic != nil && snap.Traffic.Level > 0 {
-				renderMiniTag(c, fmt.Sprintf("VIP %d", snap.Traffic.Level), p.accent, p.accentSoft)
+				if p.smartisan {
+					tag := ui.Row(c).Height(18).Padding(0, 6).AlignItems(ui.Center)
+					applySmartisanButton(tag, p, 5, false)
+					tag.Children(func() {
+						ui.Text(c, fmt.Sprintf("VIP %d", snap.Traffic.Level)).FontSize(9.5).Bold().
+							FontFeatures("tnum").TextColor(p.textSecondary).NoWrap()
+					})
+				} else {
+					renderMiniTag(c, p, fmt.Sprintf("VIP %d", snap.Traffic.Level), p.accent, p.accentSoft)
+				}
 			} else {
-				ui.Text(c, "订阅").FontSize(10.5).Bold().TextColor(p.textMuted).NoWrap()
+				ui.Text(c, "套餐流量").FontSize(10.5).FontWeight(500).TextColor(p.textMuted).NoWrap()
 			}
 			ui.Spacer(c)
 
-			// 钥匙图标：弹窗填写或更换订阅密码
+			// 钥匙微键：弹窗填写或更换订阅密码
 			keyTip := "配置订阅密码"
 			if snap.HasCloudAuth {
 				keyTip = "更换订阅密码"
 			}
-			keyBtn := ui.Box(c.Key("btn-sub-config")).Size(20, 20).Radius(5).Center().
+			keyBtn := ui.ButtonBase(c.Key("btn-sub-config")).Size(20, 20).AlignItems(ui.Center).Center().
 				Cursor(ui.CursorPointer).Label("配置订阅密码").Tooltip(keyTip)
-			if keyBtn.Hovered() {
-				keyBtn.Background(p.pillBg)
+			if p.smartisan {
+				applySmartisanButton(keyBtn, p, 5.5, keyBtn.Hovered())
+			} else {
+				keyBtn.Radius(5)
+				if keyBtn.Hovered() {
+					keyBtn.Background(p.pillBg)
+				}
 			}
 			keyBtn.Children(func() {
-				ui.Icon(c, svgKey).Size(12, 12).TextColor(p.textSecondary)
+				ui.Icon(c, svgKey).Size(11, 11).TextColor(p.textSecondary)
 			})
 			if keyBtn.Clicked() {
 				vm.openSubscribeModal()
 			}
 
 			if snap.HasCloudAuth {
-				syncBtn := ui.Box(c.Key("btn-sync-sub")).Size(20, 20).Radius(5).Center().
+				syncBtn := ui.ButtonBase(c.Key("btn-sync-sub")).Size(20, 20).AlignItems(ui.Center).Center().
 					Label("同步订阅").Tooltip("同步订阅与规则")
 				if snap.Syncing {
-					syncBtn.Background(p.accentSoft)
+					if p.smartisan {
+						applySmartisanPressed(syncBtn, p, 5.5, p.borderStrong, false)
+					} else {
+						syncBtn.Radius(5).Background(p.accentSoft)
+					}
 				} else {
 					syncBtn.Cursor(ui.CursorPointer)
-					if syncBtn.Hovered() {
-						syncBtn.Background(p.pillBg)
+					if p.smartisan {
+						applySmartisanButton(syncBtn, p, 5.5, syncBtn.Hovered())
+					} else {
+						syncBtn.Radius(5)
+						if syncBtn.Hovered() {
+							syncBtn.Background(p.pillBg)
+						}
 					}
 				}
 				syncBtn.Children(func() {
 					if snap.Syncing {
-						ui.Spinner(c).Size(10.5, 10.5)
+						ui.Spinner(c).Size(10, 10)
 					} else {
-						ui.Icon(c, svgRefresh).Size(12, 12).TextColor(p.textSecondary)
+						ui.Icon(c, svgRefresh).Size(11, 11).TextColor(p.textSecondary)
 					}
 				})
 				if !snap.Syncing && syncBtn.Clicked() {
@@ -790,50 +1164,117 @@ func (vm *viewModel) renderSubscriptionCard(c *ui.Context, p palette, snap engin
 
 		if snap.Traffic != nil && snap.Traffic.TrafficSize > 0 {
 			used := snap.Traffic.TrafficUpload + snap.Traffic.TrafficDownload
-			ratio := min(1.0, max(0.0, float64(used)/float64(snap.Traffic.TrafficSize)))
+			total := snap.Traffic.TrafficSize
+			ratio := min(1.0, max(0.0, float64(used)/float64(total)))
+			pct := int(ratio*100 + 0.5)
 			usageColor := p.text
 			barColor := p.accent
+			barFrom := ui.Hex("#5596ff")
+			barTo := ui.Hex("#2b6fe8")
+			pctCol := p.textMuted
 			if ratio >= 0.90 {
 				usageColor = p.danger
 				barColor = p.danger
+				barFrom = ui.Hex("#f16c6c")
+				barTo = ui.Hex("#cc3a3a")
+				pctCol = p.danger
 			} else if ratio >= 0.75 {
 				usageColor = p.warning
 				barColor = p.warning
+				barFrom = ui.Hex("#f6bf4f")
+				barTo = ui.Hex("#d48613")
+				pctCol = p.warning
 			}
 
-			// 第二行：已用 / 总流量
-			ui.Row(c).AlignItems(ui.Baseline).Gap(3).Children(func() {
-				ui.Text(c, FormatBytes(used)).FontSize(12).Bold().TextColor(usageColor).NoWrap()
-				ui.Text(c, "/ "+FormatBytes(snap.Traffic.TrafficSize)).FontSize(10).TextColor(p.textMuted).Ellipsis("…")
+			// 第二行：已用 / 总量 + 右对齐百分比刻度读数
+			ui.Row(c).AlignItems(ui.Baseline).Gap(2.5).Children(func() {
+				ui.Text(c, FormatBytes(used)).FontSize(12).Bold().FontFeatures("tnum").TextColor(usageColor).NoWrap()
+				ui.Text(c, "/"+FormatBytes(total)).FontSize(9.5).FontFeatures("tnum").TextColor(p.textMuted).Ellipsis("…")
+				ui.Spacer(c)
+				if p.smartisan {
+					ui.Text(c, fmt.Sprintf("%d%%", pct)).FontSize(9.5).Bold().FontFeatures("tnum").TextColor(pctCol).NoWrap()
+				}
 			})
 
-			// 第三行：圆角进度条
-			ui.Box(c).Height(4).Radius(99).Background(p.pillBg).Draw(func(pt *ui.Painter, r ui.Rect) {
-				if r.W <= 0 || ratio <= 0 {
-					return
+			if p.smartisan {
+				// 第三行：锤子精密 12 格机械 LED 凹槽流量刻度表
+				slotOffBg := ui.RGBA(42, 38, 32, 0.085)
+				slotFrameBg := ui.Hex("#eae8e1")
+				if p.sm.dark {
+					slotOffBg = ui.RGBA(255, 255, 255, 0.06)
+					slotFrameBg = ui.Hex("#121316")
 				}
-				fillW := max(float32(4), r.W*float32(ratio))
-				if fillW > r.W {
-					fillW = r.W
-				}
-				pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, 99)
-			})
-
-			// 第四行：到期时间
-			if snap.Traffic.ExpireTime > 0 {
-				ui.Text(c, "到期 "+FormatExpireDate(int64(snap.Traffic.ExpireTime))).
-					FontSize(10).TextColor(p.textMuted).NoWrap()
+				ui.Box(c).Height(13).Radius(4.5).Background(slotFrameBg).
+					Border(1, p.sm.wellBorder).
+					InsetShadow(0, 1, 2, 0, p.sm.wellInsetShadow).
+					Draw(func(pt *ui.Painter, r ui.Rect) {
+						const segs = 12
+						const gap float32 = 2
+						inner := ui.Rect{X: r.X + 2.5, Y: r.Y + 2.5, W: r.W - 5, H: r.H - 5}
+						if inner.W <= 4 || inner.H <= 2 {
+							return
+						}
+						segW := (inner.W - gap*float32(segs-1)) / float32(segs)
+						filledExact := float32(ratio) * float32(segs)
+						if used > 0 && filledExact < 0.35 {
+							filledExact = 0.35
+						}
+						for i := 0; i < segs; i++ {
+							sx := inner.X + float32(i)*(segW+gap)
+							segRect := ui.Rect{X: sx, Y: inner.Y, W: segW, H: inner.H}
+							pt.Fill(segRect, slotOffBg, 1.8)
+							frac := filledExact - float32(i)
+							if frac <= 0 {
+								continue
+							}
+							if frac > 1 {
+								frac = 1
+							}
+							litRect := ui.Rect{X: sx, Y: inner.Y, W: max(float32(2), segW*frac), H: inner.H}
+							pt.FillGradient(litRect, ui.LinearGradient{
+								From:  barFrom,
+								To:    barTo,
+								Angle: 180,
+							}, 1.8)
+							pt.Fill(ui.Rect{X: litRect.X + 0.5, Y: litRect.Y + 0.5, W: max(float32(0), litRect.W-1), H: 1}, ui.RGBA(255, 255, 255, 0.35), 1)
+						}
+					})
+			} else {
+				// 简约风：原版 4px 简洁圆角进度条
+				ui.Box(c).Height(4).Radius(99).Background(p.pillBg).Draw(func(pt *ui.Painter, r ui.Rect) {
+					if r.W <= 0 || ratio <= 0 {
+						return
+					}
+					fillW := max(float32(4), r.W*float32(ratio))
+					if fillW > r.W {
+						fillW = r.W
+					}
+					pt.Fill(ui.Rect{X: r.X, Y: r.Y, W: fillW, H: r.H}, barColor, 99)
+				})
 			}
+
+			// 第四行：到期时间 + 剩余流量
+			remain := total - used
+			if remain < 0 {
+				remain = 0
+			}
+			ui.Row(c).AlignItems(ui.Center).Gap(4).Children(func() {
+				if snap.Traffic.ExpireTime > 0 {
+					ui.Text(c, "到期 "+FormatExpireDate(int64(snap.Traffic.ExpireTime))).
+						FontSize(9.5).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
+				}
+				ui.Spacer(c)
+				if p.smartisan {
+					ui.Text(c, "余 "+FormatBytes(remain)).
+						FontSize(9.5).FontFeatures("tnum").TextColor(p.textMuted).Ellipsis("…")
+				}
+			})
 		} else if snap.HasCloudAuth {
 			ui.Spacer(c)
 			ui.Text(c, "点击右上角同步").FontSize(10.5).TextColor(p.textMuted).NoWrap()
 		} else {
 			ui.Spacer(c)
-			setupBtn := ui.Row(c.Key("btn-sub-setup-inline")).Padding(4, 8).Radius(6).
-				Background(p.accentSoft).AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).
-				Label("填写订阅密码").Children(func() {
-				ui.Text(c, "填写订阅密码").FontSize(10.5).Bold().TextColor(p.accent).NoWrap()
-			})
+			setupBtn := renderSmartisanTactileButton(c, p, "btn-sub-setup-inline", "填写订阅密码", "配置订阅密码以同步节点与套餐", false)
 			if setupBtn.Clicked() {
 				vm.openSubscribeModal()
 			}
@@ -866,21 +1307,21 @@ func (vm *viewModel) renderSubscribeModal(c *ui.Context, p palette) {
 	}
 	winW, winH := c.Size()
 	panelW := min(float32(368), max(float32(300), winW-36))
-	shadowAlpha := float32(0.22)
 	backdropAlpha := float32(0.40)
 	if c.Theme().Dark {
-		shadowAlpha = 0.45
 		backdropAlpha = 0.54
 	}
 	modal := ui.DialogBase(c.Key("sub-password-modal"), &vm.subModalOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha))
-		panel.Width(panelW).MaxHeight(max(float32(260), winH-48)).Padding(16).Gap(12).Radius(13).
-			Background(p.card).Border(1, p.borderStrong).
-			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		applyStyleModalPanel(panel.Width(panelW).MaxHeight(max(float32(260), winH-48)).Padding(16).Gap(12), p, c.Theme().Dark, 13)
 
 		// 标题栏
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center().Children(func() {
+			iconBox := ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center()
+			if p.smartisan {
+				applySmartisanButton(iconBox, p, 7, false)
+			}
+			iconBox.Children(func() {
 				ui.Icon(c, svgKey).Size(13, 13).TextColor(p.accent)
 			})
 			title := "配置订阅密码"
@@ -889,15 +1330,7 @@ func (vm *viewModel) renderSubscribeModal(c *ui.Context, p palette) {
 			}
 			ui.Text(c, title).FontSize(14).Bold().TextColor(p.text)
 			ui.Spacer(c)
-			closeBtn := ui.Box(c.Key("btn-sub-modal-close")).Size(24, 24).Radius(6).Center().
-				Cursor(ui.CursorPointer).Label("关闭").Tooltip("关闭")
-			if closeBtn.Hovered() {
-				closeBtn.Background(p.pillBg)
-			}
-			closeBtn.Children(func() {
-				ui.Icon(c, svgClose).Size(13, 13).TextColor(p.textMuted)
-			})
-			if !vm.subSaving && closeBtn.Clicked() {
+			if renderMiniIconBtn(c, p, "btn-sub-modal-close", "关闭", "关闭", svgClose, 24, 13, false, false) && !vm.subSaving {
 				vm.closeSubscribeModal()
 			}
 		})
@@ -905,10 +1338,10 @@ func (vm *viewModel) renderSubscribeModal(c *ui.Context, p palette) {
 		ui.Text(c, "输入订阅密码后将自动校验，并同步节点、套餐流量与云端规则。").
 			FontSize(11.5).TextColor(p.textMuted).Wrap()
 
-		// 密码输入行（支持掩码切换与回车直接提交）
+		// 密码输入行（支持掩码切换与回车直接提交，统一 28px 高度）
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			inp := ui.TextInput(c.Key("sub-pw-input"), &vm.subPasswordDraft).
-				Grow(1).Placeholder("请输入订阅密码").AutoFocus()
+			inp := applySmartisanInput(ui.TextInput(c.Key("sub-pw-input"), &vm.subPasswordDraft).
+				Grow(1).Placeholder("请输入订阅密码").AutoFocus(), p)
 			if !vm.subPasswordShow {
 				inp.Password()
 			}
@@ -922,16 +1355,7 @@ func (vm *viewModel) renderSubscribeModal(c *ui.Context, p palette) {
 				eyeIcon = svgEyeOff
 				eyeTip = "隐藏密码"
 			}
-			eyeBtn := ui.Box(c.Key("btn-sub-pw-eye")).Size(30, 30).Radius(7).Center().
-				Background(p.cardElevated).Border(1, p.border).Cursor(ui.CursorPointer).
-				Label(eyeTip).Tooltip(eyeTip)
-			if eyeBtn.Hovered() {
-				eyeBtn.Background(p.cardHover)
-			}
-			eyeBtn.Children(func() {
-				ui.Icon(c, eyeIcon).Size(14, 14).TextColor(p.textSecondary)
-			})
-			if eyeBtn.Clicked() {
+			if renderToolbarIconBtn(c, p, "btn-sub-pw-eye", eyeTip, eyeTip, eyeIcon, vm.subPasswordShow, p.accent, p.accentSoft, p.borderStrong, false) {
 				vm.subPasswordShow = !vm.subPasswordShow
 			}
 		})
@@ -945,8 +1369,7 @@ func (vm *viewModel) renderSubscribeModal(c *ui.Context, p palette) {
 		// 底部操作按钮
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Spacer(c)
-			if applyPointerCursor(ui.Button(c.Key("btn-sub-cancel"), "取消").Padding(6, 14).Radius(7).
-				Disabled(vm.subSaving), vm.subSaving).Clicked() {
+			if renderSmartisanTactileButton(c, p, "btn-sub-cancel", "取消", "", vm.subSaving).Clicked() {
 				vm.closeSubscribeModal()
 			}
 			saveLabel := "保存并同步"
@@ -954,8 +1377,23 @@ func (vm *viewModel) renderSubscribeModal(c *ui.Context, p palette) {
 				saveLabel = "校验中…"
 			}
 			saveDisabled := vm.subSaving || strings.TrimSpace(vm.subPasswordDraft) == ""
-			if applyPointerCursor(ui.PrimaryButton(c.Key("btn-sub-save"), saveLabel).Padding(6, 14).Radius(7).
-				Disabled(saveDisabled), saveDisabled).Clicked() {
+			saveBtn := ui.ButtonBase(c.Key("btn-sub-save")).Height(smartisanControlHeight).Padding(0, 13).
+				AlignItems(ui.Center).Center().Label(saveLabel).Disabled(saveDisabled)
+			if saveDisabled {
+				applySmartisanButton(saveBtn, p, 7.5, false)
+				saveBtn.Opacity(0.55)
+			} else {
+				saveBtn.Cursor(ui.CursorPointer)
+				applySmartisanPrimaryButton(saveBtn, p, p.accent, 7.5, saveBtn.Hovered())
+			}
+			saveBtn.Children(func() {
+				txtCol := ui.Hex("#ffffff")
+				if saveDisabled {
+					txtCol = p.textMuted
+				}
+				ui.Text(c, saveLabel).FontSize(11.5).Bold().TextColor(txtCol).NoWrap()
+			})
+			if !saveDisabled && saveBtn.Clicked() {
 				vm.submitSubscribePassword()
 			}
 		})
@@ -1056,35 +1494,27 @@ func (vm *viewModel) renderTunModal(c *ui.Context, p palette) {
 	}
 	winW, winH := c.Size()
 	panelW := min(float32(396), max(float32(316), winW-32))
-	shadowAlpha := float32(0.22)
 	backdropAlpha := float32(0.42)
 	if c.Theme().Dark {
-		shadowAlpha = 0.45
 		backdropAlpha = 0.56
 	}
 	needsWinRestart := runtime.GOOS == "windows" && vm.app != nil && vm.app.eng != nil && vm.app.eng.TunNeedsElevationRestart()
 
 	modal := ui.DialogBase(c.Key("main-tun-modal"), &vm.tunModalOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha))
-		panel.Width(panelW).MaxHeight(max(float32(280), winH-44)).Padding(16).Gap(11).Radius(13).
-			Background(p.card).Border(1, p.borderStrong).
-			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		applyStyleModalPanel(panel.Width(panelW).MaxHeight(max(float32(280), winH-44)).Padding(16).Gap(11), p, c.Theme().Dark, 13)
 
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center().Children(func() {
+			iconBox := ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center()
+			if p.smartisan {
+				applySmartisanButton(iconBox, p, 7, false)
+			}
+			iconBox.Children(func() {
 				ui.Icon(c, svgShield).Size(13.5, 13.5).TextColor(p.accent)
 			})
 			ui.Text(c, "开启 TUN 虚拟网卡模式").FontSize(14).Bold().TextColor(p.text)
 			ui.Spacer(c)
-			closeBtn := ui.Box(c.Key("btn-main-tun-close")).Size(24, 24).Radius(6).Center().
-				Cursor(ui.CursorPointer).Label("关闭").Tooltip("关闭")
-			if closeBtn.Hovered() {
-				closeBtn.Background(p.pillBg)
-			}
-			closeBtn.Children(func() {
-				ui.Icon(c, svgClose).Size(13, 13).TextColor(p.textMuted)
-			})
-			if !vm.tunBusy && closeBtn.Clicked() {
+			if renderMiniIconBtn(c, p, "btn-main-tun-close", "关闭", "关闭", svgClose, 24, 13, false, false) && !vm.tunBusy {
 				vm.tunModalOpen = false
 				vm.tunModalErr = ""
 			}
@@ -1108,14 +1538,18 @@ func (vm *viewModel) renderTunModal(c *ui.Context, p palette) {
 
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Spacer(c)
-			if applyPointerCursor(ui.Button(c.Key("btn-main-tun-cancel"), "取消").Padding(6, 13).Radius(7).
-				Disabled(vm.tunBusy), vm.tunBusy).Clicked() {
+			if renderSmartisanTactileButton(c, p, "btn-main-tun-cancel", "取消", "", vm.tunBusy).Clicked() {
 				vm.tunModalOpen = false
 				vm.tunModalErr = ""
 			}
 			if needsWinRestart {
-				if ui.PrimaryButton(c.Key("btn-main-tun-relaunch"), "以管理员身份重启").Padding(6, 14).Radius(7).
-					Cursor(ui.CursorPointer).Clicked() {
+				relaunchBtn := ui.ButtonBase(c.Key("btn-main-tun-relaunch")).Height(smartisanControlHeight).Padding(0, 14).
+					AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("以管理员身份重启")
+				applySmartisanPrimaryButton(relaunchBtn, p, p.accent, 7.5, relaunchBtn.Hovered())
+				relaunchBtn.Children(func() {
+					ui.Text(c, "以管理员身份重启").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if relaunchBtn.Clicked() {
 					if err := vm.app.eng.RelaunchAsAdmin(); err != nil {
 						vm.tunModalErr = err.Error()
 					} else {
@@ -1127,8 +1561,23 @@ func (vm *viewModel) renderTunModal(c *ui.Context, p palette) {
 				if vm.tunBusy {
 					confirmLabel = "正在授权启动…"
 				}
-				if applyPointerCursor(ui.PrimaryButton(c.Key("btn-main-tun-confirm"), confirmLabel).Padding(6, 14).Radius(7).
-					Disabled(vm.tunBusy), vm.tunBusy).Clicked() {
+				confirmBtn := ui.ButtonBase(c.Key("btn-main-tun-confirm")).Height(smartisanControlHeight).Padding(0, 14).
+					AlignItems(ui.Center).Center().Label(confirmLabel).Disabled(vm.tunBusy)
+				if vm.tunBusy {
+					applySmartisanButton(confirmBtn, p, 7.5, false)
+					confirmBtn.Opacity(0.55)
+				} else {
+					confirmBtn.Cursor(ui.CursorPointer)
+					applySmartisanPrimaryButton(confirmBtn, p, p.accent, 7.5, confirmBtn.Hovered())
+				}
+				confirmBtn.Children(func() {
+					col := ui.Hex("#ffffff")
+					if vm.tunBusy {
+						col = p.textMuted
+					}
+					ui.Text(c, confirmLabel).FontSize(11.5).Bold().TextColor(col).NoWrap()
+				})
+				if !vm.tunBusy && confirmBtn.Clicked() {
 					vm.confirmEnableTun()
 				}
 			}
@@ -1176,24 +1625,44 @@ func (vm *viewModel) renderModeBar(c *ui.Context, p palette, active core.ProxyMo
 		{core.ProxyModeDirect, "直连"},
 	}
 
-	ui.Row(c.Key("mode-bar")).Padding(2.5).Gap(2.5).Radius(9).
-		Background(p.cardElevated).Border(1, p.border).AlignItems(ui.Stretch).Children(func() {
-		for _, opt := range options {
+	selectedIdx := 0
+	for i, opt := range options {
+		if opt.mode == active {
+			selectedIdx = i
+			break
+		}
+	}
+	applySmartisanWell(ui.Row(c.Key("mode-bar")).Height(smartisanControlHeight).Padding(2.5).Gap(0).AlignItems(ui.Stretch), p, 8).Children(func() {
+		for i, opt := range options {
+			if i > 0 {
+				sepCol := ui.Color{}
+				if p.smartisan && i != selectedIdx && (i-1) != selectedIdx {
+					sepCol = p.sm.cardDivider
+				}
+				ui.Box(c).Width(1).Margin(5, 1).Background(sepCol)
+			}
 			selected := opt.mode == active
-			item := ui.Row(c.Key(opt.mode.String())).Grow(1).Padding(4.5, 6).Radius(7).
+			item := ui.Row(c.Key(opt.mode.String())).Grow(1).Padding(0, 6).Radius(6).
 				Center().Cursor(ui.CursorPointer)
 			if selected {
-				item.Background(p.card).Border(1, p.borderStrong).
-					Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
+				if p.smartisan {
+					applySmartisanButton(item, p, 6, false)
+				} else {
+					item.Background(p.card).Border(1, p.borderStrong).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.06))
+				}
 			} else if item.Hovered() {
-				item.Background(p.cardHover)
+				item.Background(p.cardHover.Alpha(0.7))
 			}
 			item.Children(func() {
 				txt := ui.Text(c, opt.label).FontSize(11.5).NoWrap()
 				if selected {
-					txt.Bold().TextColor(p.accent)
+					if p.smartisan {
+						txt.Bold().TextColor(p.text)
+					} else {
+						txt.Bold().TextColor(p.accent)
+					}
 				} else {
-					txt.TextColor(p.textSecondary)
+					txt.TextColor(p.textMuted)
 				}
 			})
 			if item.Clicked() && !selected {
@@ -1210,6 +1679,7 @@ type quickTileSpec struct {
 	tooltip     string
 	icon        *ui.SVG
 	active      bool
+	unpowered   bool // 档位已按下锁定，但总隧道尚未连接通电（保持机械凹陷，熄灭 LED 与彩光）
 	loading     bool
 	unsupported bool
 	activeColor ui.Color
@@ -1217,68 +1687,143 @@ type quickTileSpec struct {
 	onClick     func()
 }
 
-// renderQuickTile 绘制宽幅矢量图 + 居中文字快捷功能卡片：
-// 上半部使用 88x26 横向宽幅功能图形铺满视觉区，下方文字居中对齐；开启点亮专属色，关闭沉静置灰，
-// 当前节点不支持时降淡显示并避免误导为开启态。
+// renderQuickTile 绘制快捷功能按键：
+// 拟物风采用真实锁定式机械按键（关闭凸起待按 / 开启凹陷锁定 + 右上角 LED 灯）；
+// 简约风完整保留原版柔色块高亮 Bento 卡片。
 func (vm *viewModel) renderQuickTile(c *ui.Context, p palette, spec quickTileSpec) {
-	bg := p.cardElevated
-	bdr := p.border
-	iconColor := p.textMuted.Alpha(0.75)
-	labelColor := p.textMuted
+	if !p.smartisan {
+		bg := p.cardElevated
+		bdr := p.border
+		iconColor := p.textMuted.Alpha(0.75)
+		labelColor := p.textMuted
+		active := spec.active && !spec.unsupported
+		if active {
+			bg = spec.activeSoft
+			bdr = spec.activeColor.Alpha(0.55)
+			iconColor = spec.activeColor
+			labelColor = p.text
+		} else if spec.loading {
+			bdr = spec.activeColor.Alpha(0.45)
+			iconColor = spec.activeColor
+			labelColor = p.textSecondary
+		} else if spec.unsupported {
+			iconColor = p.textMuted.Alpha(0.42)
+			labelColor = p.textMuted.Alpha(0.62)
+		}
+		tile := ui.Column(c.Key(spec.key)).Grow(1).MinWidth(0).
+			Padding(6, 6, 6, 6).Gap(4).Radius(9.5).
+			Background(bg).Border(1, bdr).AlignItems(ui.Stretch).
+			Label(spec.label).Tooltip(spec.tooltip)
+		if spec.unsupported {
+			tile.Opacity(0.62)
+		} else {
+			tile.Cursor(ui.CursorPointer)
+			if active {
+				tile.Shadow(0, 1, 6, 0, spec.activeColor.Alpha(0.14))
+			}
+			if tile.Hovered() {
+				if active {
+					tile.Background(spec.activeColor.Alpha(0.22)).Border(1, spec.activeColor.Alpha(0.75))
+				} else {
+					tile.Background(p.cardHover).Border(1, p.borderStrong)
+					iconColor = p.textSecondary
+					labelColor = p.textSecondary
+				}
+			}
+		}
+		tile.Children(func() {
+			ui.Box(c).Height(26).Center().Children(func() {
+				if spec.loading {
+					ui.Spinner(c).Size(14, 14)
+				} else if spec.icon != nil {
+					ui.Icon(c, spec.icon).Size(88, 26).TextColor(iconColor)
+				}
+			})
+			ui.Row(c).Center().Children(func() {
+				txt := ui.Text(c, spec.label).FontSize(11).TextColor(labelColor).NoWrap()
+				if active {
+					txt.Bold()
+				}
+			})
+		})
+		if tile.Clicked() && spec.onClick != nil {
+			spec.onClick()
+		}
+		return
+	}
+
+	iconColor := p.textSecondary.Alpha(0.78)
+	labelColor := p.textSecondary
 
 	active := spec.active && !spec.unsupported
-	if active {
-		bg = spec.activeSoft
-		bdr = spec.activeColor.Alpha(0.55)
+	lit := active && !spec.unpowered
+	if lit {
 		iconColor = spec.activeColor
 		labelColor = p.text
+	} else if active {
+		// 机械按下待命但隧道未通电：保持清晰中性色，不冒充已生效彩光
+		iconColor = p.textSecondary
+		labelColor = p.text
 	} else if spec.loading {
-		bg = p.cardElevated
-		bdr = spec.activeColor.Alpha(0.45)
 		iconColor = spec.activeColor
 		labelColor = p.textSecondary
 	} else if spec.unsupported {
-		iconColor = p.textMuted.Alpha(0.42)
+		iconColor = p.textMuted.Alpha(0.45)
 		labelColor = p.textMuted.Alpha(0.62)
 	}
 
-	tile := ui.Column(c.Key(spec.key)).Grow(1).MinWidth(0).
-		Padding(6, 6, 6, 6).Gap(4).Radius(9.5).
-		Background(bg).Border(1, bdr).
-		AlignItems(ui.Stretch).
-		Label(spec.label).Tooltip(spec.tooltip)
-	if spec.unsupported {
-		tile.Opacity(0.62)
-	} else {
-		tile.Cursor(ui.CursorPointer)
+	padTop, padBottom := float32(6), float32(6.5)
+	if active {
+		// 按下凹陷态视觉微沉 0.5px，增强实体按压反馈
+		padTop, padBottom = 6.5, 6
 	}
 
-	if active {
-		tile.Shadow(0, 1, 6, 0, spec.activeColor.Alpha(0.14))
-	}
-	if !spec.unsupported && tile.Hovered() {
-		if active {
-			tile.Background(spec.activeColor.Alpha(0.22)).Border(1, spec.activeColor.Alpha(0.75))
+	tile := ui.Column(c.Key(spec.key)).Grow(1).MinWidth(0).
+		Padding(padTop, 6, padBottom, 6).Gap(4).Radius(9.5).
+		AlignItems(ui.Stretch).
+		Label(spec.label).Tooltip(spec.tooltip)
+
+	if spec.unsupported {
+		tile.Background(p.sm.cardFooterBg).Border(1, p.border).Opacity(0.55)
+	} else {
+		tile.Cursor(ui.CursorPointer)
+		hovered := tile.Hovered()
+		if lit {
+			applySmartisanPressed(tile, p, 9.5, spec.activeColor.Alpha(0.42), hovered)
+		} else if active {
+			applySmartisanPressed(tile, p, 9.5, p.sm.btnBorder, hovered)
+		} else if spec.loading {
+			applySmartisanPressed(tile, p, 9.5, spec.activeColor.Alpha(0.45), false)
 		} else {
-			tile.Background(p.cardHover).Border(1, p.borderStrong)
-			iconColor = p.textSecondary
-			labelColor = p.textSecondary
+			applySmartisanButton(tile, p, 9.5, hovered)
+			if hovered {
+				iconColor = p.text
+				labelColor = p.text
+			}
 		}
 	}
 
 	tile.Children(func() {
-		// 上半部：宽幅矢量图形直接铺满横向视觉区（无套娃色块框）
-		ui.Box(c).Height(26).Center().Children(func() {
+		// 右上角精密状态 LED 指示灯（仅在按下且通电生效时发光点亮，否则为暗孔）
+		led := ui.Box(c).Absolute().Right(6).Top(5.5).Size(5, 5).Radius(99)
+		if lit {
+			led.Background(spec.activeColor).Shadow(0, 0, 4.5, 0.45, spec.activeColor.Alpha(0.80))
+		} else if !spec.unsupported {
+			led.Background(p.sm.swLedOff)
+		}
+
+		// 上半部：宽幅矢量图形直接铺满横向视觉区
+		ui.Box(c).Height(24).Center().Children(func() {
 			if spec.loading {
-				ui.Spinner(c).Size(14, 14)
+				ui.Spinner(c).Size(13, 13)
 			} else if spec.icon != nil {
-				ui.Icon(c, spec.icon).Size(88, 26).TextColor(iconColor)
+				ui.Icon(c, spec.icon).Size(84, 24).TextColor(iconColor)
 			}
 		})
 
 		// 下半部：文字水平居中对齐
 		ui.Row(c).Center().Children(func() {
-			txt := ui.Text(c, spec.label).FontSize(11).TextColor(labelColor).NoWrap()
+			txt := ui.Text(c, spec.label).FontSize(10.5).TextColor(labelColor).NoWrap()
 			if active {
 				txt.Bold()
 			}
@@ -1293,9 +1838,9 @@ func (vm *viewModel) renderQuickTile(c *ui.Context, p palette, spec quickTileSpe
 func (vm *viewModel) renderNodesView(c *ui.Context, p palette) {
 	snap := vm.snap
 
-	// 搜索与图标工具栏
+	// 搜索与图标工具栏（统一 28px 标准高度 + 微凹输入槽）
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.SearchField(c.Key("node-search"), &vm.searchQuery).Grow(1).Placeholder("搜索节点…")
+		applySmartisanInput(ui.SearchField(c.Key("node-search"), &vm.searchQuery).Grow(1).Placeholder("搜索节点…"), p)
 
 		starTip := "只看收藏"
 		starIcon := svgStarOutline
@@ -1315,15 +1860,12 @@ func (vm *viewModel) renderNodesView(c *ui.Context, p palette) {
 			vm.sortByDelay = !vm.sortByDelay
 		}
 
-		pingBtn := ui.Box(c.Key("btn-ping")).Size(30, 30).Radius(8).Center().
-			Background(p.card).Border(1, p.border).Label("测速").Tooltip("测速")
+		pingBtn := ui.Box(c.Key("btn-ping")).Size(smartisanControlHeight, smartisanControlHeight).Center().Label("测速").Tooltip("测速")
 		if snap.Pinging {
-			pingBtn.Background(p.accentSoft).Border(1, p.borderStrong).Opacity(0.85)
+			applySmartisanPressed(pingBtn, p, 7.5, p.borderStrong, false)
 		} else {
 			pingBtn.Cursor(ui.CursorPointer)
-			if pingBtn.Hovered() {
-				pingBtn.Background(p.cardHover)
-			}
+			applySmartisanButton(pingBtn, p, 7.5, pingBtn.Hovered())
 		}
 		pingBtn.Children(func() {
 			if snap.Pinging {
@@ -1342,54 +1884,106 @@ func (vm *viewModel) renderNodesView(c *ui.Context, p palette) {
 
 	filtered := vm.filteredNodes()
 
-	// 节点统计摘要行（未筛选时只显示总数，避免重复）
-	ui.Row(c).AlignItems(ui.Center).Padding(0, 2).Children(func() {
-		summary := fmt.Sprintf("共 %d 个节点", len(snap.Nodes))
-		if len(filtered) != len(snap.Nodes) {
-			summary = fmt.Sprintf("显示 %d / %d 个节点", len(filtered), len(snap.Nodes))
-		}
-		ui.Text(c, summary).FontSize(10.5).TextColor(p.textMuted)
-		ui.Spacer(c)
-		if snap.Pinging {
-			ui.Text(c, fmt.Sprintf("%d/%d", snap.PingCompleted, snap.PingTotal)).FontSize(10.5).TextColor(p.accent)
+	// 分区标题栏（拟物风左标题+右总数；简约风保留简洁总数行）
+	ui.Row(c).AlignItems(ui.Center).Padding(0, 4).Gap(8).Children(func() {
+		if p.smartisan {
+			ui.Text(c, "节点列表").FontSize(11).FontWeight(500).TextColor(p.textMuted).NoWrap()
+			ui.Spacer(c)
+			if snap.Pinging {
+				ui.Text(c, fmt.Sprintf("%d/%d", snap.PingCompleted, snap.PingTotal)).FontSize(10.5).Bold().FontFeatures("tnum").TextColor(p.accent).NoWrap()
+			}
+			summary := fmt.Sprintf("共 %d 个节点", len(snap.Nodes))
+			if len(filtered) != len(snap.Nodes) {
+				summary = fmt.Sprintf("显示 %d / %d 个节点", len(filtered), len(snap.Nodes))
+			}
+			ui.Text(c, summary).FontSize(10.5).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
+		} else {
+			summary := fmt.Sprintf("共 %d 个节点", len(snap.Nodes))
+			if len(filtered) != len(snap.Nodes) {
+				summary = fmt.Sprintf("显示 %d / %d 个节点", len(filtered), len(snap.Nodes))
+			}
+			ui.Text(c, summary).FontSize(10.5).TextColor(p.textMuted)
+			ui.Spacer(c)
+			if snap.Pinging {
+				ui.Text(c, fmt.Sprintf("%d/%d", snap.PingCompleted, snap.PingTotal)).FontSize(10.5).TextColor(p.accent)
+			}
 		}
 	})
 
-	// 紧凑高容量节点列表（右侧外扩 10px 独立滚动槽道，确保卡片右对齐且细滚动条绝不重叠）
+	// 拟物风使用整块圆角分组大卡片 + 内部 1px 细横线；简约风保留原版独立行卡片
 	ui.Scroll(c.Key("node-scroll")).Grow(1).Margin(0, -10, 0, 0).Children(func() {
-		ui.Column(c).Gap(4).Padding(0, 10, 6, 0).Children(func() {
+		if !p.smartisan {
+			ui.Column(c).Gap(4).Padding(0, 10, 6, 0).Children(func() {
+				if len(filtered) == 0 {
+					emptyText := "无匹配节点"
+					if len(snap.Nodes) == 0 {
+						emptyText = "暂无节点"
+					}
+					ui.Column(c).Padding(32, 16).Center().Children(func() {
+						ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
+					})
+					return
+				}
+				for _, node := range filtered {
+					vm.renderNodeRow(c, p, node)
+				}
+			})
+			return
+		}
+		ui.Column(c).Padding(0, 10, 6, 0).Children(func() {
 			if len(filtered) == 0 {
 				emptyText := "无匹配节点"
 				if len(snap.Nodes) == 0 {
 					emptyText = "暂无节点"
 				}
-				ui.Column(c).Padding(32, 16).Center().Children(func() {
+				applySmartisanCard(ui.Column(c).Padding(30, 16).Center(), p, 12).Children(func() {
 					ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
 				})
 				return
 			}
-			for _, node := range filtered {
-				vm.renderNodeRow(c, p, node)
-			}
+			applySmartisanCard(ui.Column(c).Clip(), p, 12).Children(func() {
+				for i, node := range filtered {
+					if i > 0 {
+						ui.Box(c).Padding(0, 12).Children(func() {
+							renderSmartisanDivider(c, p)
+						})
+					}
+					vm.renderNodeRow(c, p, node)
+				}
+			})
 		})
 	})
 }
 
 func (vm *viewModel) renderNodeRow(c *ui.Context, p palette, node engine.NodeSnapshot) {
-	bg := p.card
-	bdr := p.border
-	if node.Selected {
-		bg = p.cardSelected
-		bdr = p.borderStrong
-	}
-
-	row := ui.Row(c.Key(node.ID)).Padding(6.5, 10).Radius(9.5).
-		Background(bg).Border(1, bdr).AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer)
-	if !node.Selected && row.Hovered() {
-		row.Background(p.cardHover)
+	row := ui.Row(c.Key(node.ID)).AlignItems(ui.Center).Gap(8).Cursor(ui.CursorPointer)
+	if p.smartisan {
+		row.Padding(7.5, 11)
+		if node.Selected {
+			row.Background(p.cardSelected)
+		} else if row.Hovered() {
+			row.Background(p.cardHover)
+		}
+	} else {
+		bg := p.card
+		bdr := p.border
+		if node.Selected {
+			bg = p.cardSelected
+			bdr = p.borderStrong
+		}
+		row.Padding(6.5, 10).Radius(9.5).Background(bg).Border(1, bdr)
+		if !node.Selected && row.Hovered() {
+			row.Background(p.cardHover)
+		}
 	}
 
 	row.Children(func() {
+		// 拟物风选中态左侧悬浮精密蓝光灯柱
+		if p.smartisan && node.Selected {
+			ui.Box(c).Absolute().Left(3).Top(9).Bottom(9).Width(2.5).Radius(99).
+				Background(p.accent).Shadow(0, 0, 4.5, 0.3, p.accent.Alpha(0.65))
+		}
+
 		starIcon := svgStarOutline
 		starColor := p.textMuted
 		if node.Starred {
@@ -1420,13 +2014,13 @@ func (vm *viewModel) renderNodeRow(c *ui.Context, p palette, node engine.NodeSna
 					title.Bold().TextColor(p.accent)
 				}
 				if node.EnableQuic {
-					renderMiniTag(c, "UDP加速", p.success, p.successSoft)
+					renderMiniTag(c, p, "UDP加速", p.success, p.successSoft)
 				}
 				if node.NativeUDP {
-					renderMiniTag(c, "UDP", p.purple, p.purpleSoft)
+					renderMiniTag(c, p, "UDP", p.purple, p.purpleSoft)
 				}
 				if node.TrafficRate > 0 && node.TrafficRate != 1 {
-					renderMiniTag(c, fmt.Sprintf("%.1fx", node.TrafficRate), p.textSecondary, p.pillBg)
+					renderMiniTag(c, p, fmt.Sprintf("%.1fx", node.TrafficRate), p.textSecondary, p.pillBg)
 				}
 			})
 			if node.Description != "" {
@@ -1477,11 +2071,20 @@ func (vm *viewModel) renderNodeRow(c *ui.Context, p palette, node engine.NodeSna
 			delayPill := ui.Row(c.Key("delay")).Shrink(0).MinWidth(82).Padding(3.5, 7).Radius(6.5).
 				Background(delayBg).Center().Gap(4).Cursor(ui.CursorPointer).
 				Tooltip("点击测速")
+			if p.smartisan {
+				bottomHi := ui.RGBA(255, 255, 255, 0.72)
+				if p.sm.dark {
+					bottomHi = ui.RGBA(255, 255, 255, 0.06)
+				}
+				delayPill.Border(0.75, delayColor.Alpha(0.28)).
+					InsetShadow(0, 1, 2, 0, p.sm.wellInsetShadow).
+					InsetShadow(0, -0.75, 0, 0, bottomHi)
+			}
 			delayPill.Children(func() {
 				if tcpTesting {
 					ui.Spinner(c).Size(10, 10)
 				}
-				ui.Text(c, delayText).FontSize(11).Bold().TextColor(delayColor).NoWrap()
+				ui.Text(c, delayText).FontSize(11).Bold().FontFeatures("tnum").TextColor(delayColor).NoWrap()
 			})
 			if delayPill.Clicked() {
 				triggerPing()
@@ -1490,17 +2093,27 @@ func (vm *viewModel) renderNodeRow(c *ui.Context, p palette, node engine.NodeSna
 	})
 }
 
-// renderNodeDelayRow 绘制支持 UDP 加速节点的单条协议延迟小胶囊（左侧协议标识，右侧对齐延迟数值）。
+// renderNodeDelayRow 绘制支持 UDP 加速节点的单条协议延迟铭牌（拟物微凹刻度槽 / 简约柔色胶囊）。
 func renderNodeDelayRow(c *ui.Context, p palette, proto string, delayMs int64, testing bool) {
 	fg, bg := delayColors(delayMs, testing, p)
-	ui.Row(c.Key(proto)).MinWidth(82).Padding(1.5, 6).Radius(5).
-		Background(bg).AlignItems(ui.Center).Gap(5).Children(func() {
-		ui.Text(c, proto).FontSize(9).Bold().TextColor(fg.Alpha(0.75)).NoWrap()
+	row := ui.Row(c.Key(proto)).MinWidth(82).Padding(1.5, 6).Radius(5).
+		Background(bg).AlignItems(ui.Center).Gap(5)
+	if p.smartisan {
+		bottomHi := ui.RGBA(255, 255, 255, 0.72)
+		if p.sm.dark {
+			bottomHi = ui.RGBA(255, 255, 255, 0.06)
+		}
+		row.Border(0.75, fg.Alpha(0.26)).
+			InsetShadow(0, 0.8, 1.5, 0, p.sm.wellInsetShadow).
+			InsetShadow(0, -0.5, 0, 0, bottomHi)
+	}
+	row.Children(func() {
+		ui.Text(c, proto).FontSize(9).Bold().TextColor(fg.Alpha(0.78)).NoWrap()
 		ui.Spacer(c)
 		if testing {
 			ui.Spinner(c).Size(9, 9)
 		} else {
-			ui.Text(c, FormatDelay(delayMs, false)).FontSize(10).Bold().TextColor(fg).NoWrap()
+			ui.Text(c, FormatDelay(delayMs, false)).FontSize(10).Bold().FontFeatures("tnum").TextColor(fg).NoWrap()
 		}
 	})
 }
@@ -1516,18 +2129,18 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 	}
 
 	ui.Scroll(c.Key("settings-scroll")).Grow(1).Margin(0, -10, 0, 0).Children(func() {
-		ui.Column(c).Gap(10).Padding(0, 10, 10, 0).Children(func() {
+		ui.Column(c).Gap(8).Padding(0, 10, 10, 0).Children(func() {
 
 			// 1. 本地代理设置卡片
 			renderSectionCard(c, p, "本地代理", func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					ui.Text(c, "代理端口").Grow(1).FontSize(12.5).TextColor(p.text)
-					inp := ui.TextInput(c.Key("port-input"), &vm.portDraft).Width(80)
+					inp := applySmartisanInput(ui.TextInput(c.Key("port-input"), &vm.portDraft).Width(80).FontFeatures("tnum"), p)
 					if inp.Changed() {
 						vm.portDirty = true
 					}
-					saveBtn := ui.PrimaryButton(c.Key("save-port"), "应用").Padding(5, 11).Radius(7).Cursor(ui.CursorPointer)
-					if saveBtn.Clicked() || inp.Submitted() {
+					saveClicked := renderToolbarIconBtn(c, p, "save-port", "应用", "保存并应用代理端口", svgCheck, vm.portDirty, p.accent, p.accentSoft, p.borderStrong, false)
+					if saveClicked || inp.Submitted() {
 						port, err := strconv.Atoi(strings.TrimSpace(vm.portDraft))
 						if err != nil || port <= 0 || port > 65535 {
 							vm.showToast("端口号需在 1-65535 之间")
@@ -1549,7 +2162,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				allowLAN := snap.AllowLAN
 				renderSettingSwitch(c, p, "sw-lan", "允许局域网连接", "监听 0.0.0.0，供同网络设备使用", &allowLAN, func(v bool) {
 					port := snap.ProxyPort
@@ -1558,7 +2171,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}, toggleToast("局域网连接", v))
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				tunActive := snap.TunActive
 				tunDesc := "接管不遵循系统代理的桌面应用与命令行流量（支持全机抓包）"
 				if snap.TunActive && snap.TunDevice != "" {
@@ -1572,7 +2185,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					vm.requestToggleTun(v)
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				autoSys := snap.AutoSetSysProxy
 				renderSettingSwitch(c, p, "sw-auto-sys", "启动时自动开启系统代理", "退出时自动关闭", &autoSys, func(v bool) {
 					vm.runAsync(func() error {
@@ -1581,7 +2194,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 				})
 
 				if snap.SysProxyServiceSelectionSupported {
-					ui.Divider(c)
+					renderSmartisanDivider(c, p)
 					vm.renderSysProxyServicesSection(c, p, snap)
 				}
 
@@ -1599,7 +2212,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}, toggleToast("IPv6", v))
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				dns := snap.UseBuildInDNS
 				renderSettingSwitch(c, p, "sw-dns", "内置 DNS", "", &dns, func(v bool) {
 					vm.runAsync(func() error {
@@ -1607,7 +2220,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}, toggleToast("内置 DNS", v))
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				directPrio := snap.DirectConnPriority
 				renderSettingSwitch(c, p, "sw-dprio", "直连优先", "", &directPrio, func(v bool) {
 					vm.runAsync(func() error {
@@ -1615,7 +2228,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}, toggleToast("直连优先", v))
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					geoState := "未加载 GeoIP"
 					if snap.GeoIPLoaded {
@@ -1623,8 +2236,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}
 					ui.Text(c, fmt.Sprintf("%d 条生效规则 · %s", snap.RuleCount, geoState)).
 						Grow(1).FontSize(11.5).TextColor(p.textMuted).Ellipsis("…")
-					if ui.Button(c.Key("btn-view-active-rules"), "查看规则").Padding(5, 10).Radius(7).
-						Cursor(ui.CursorPointer).Tooltip("查看全部生效分流规则").Clicked() {
+					if renderToolbarIconBtn(c, p, "btn-view-active-rules", "查看规则", "查看全部生效分流规则", svgListSearch, false, p.accent, p.accentSoft, p.borderStrong, false) {
 						vm.openActiveRulesModal()
 					}
 					if renderToolbarIconBtn(c, p, "btn-reload-cfg", "重载配置", "重载配置", svgRefresh, false, p.accent, p.accentSoft, p.borderStrong, false) {
@@ -1646,8 +2258,17 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}
 				})
 
+				renderSmartisanDivider(c, p)
+				renderUIStylePicker(c, p, vm.currentUIStyle(), func(nextStyle string) {
+					if vm.app != nil {
+						vm.app.setUIStyle(nextStyle)
+					} else {
+						vm.uiStyleOverride = nextStyle
+					}
+				})
+
 				if runtime.GOOS == "darwin" {
-					ui.Divider(c)
+					renderSmartisanDivider(c, p)
 					showSpeed := vm.currentPrefs().ShowTraySpeed
 					renderSettingSwitch(c, p, "sw-tray-speed", "菜单栏显示网速", "每 3 秒更新上下行速率", &showSpeed, func(v bool) {
 						if vm.app != nil {
@@ -1656,7 +2277,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					})
 				}
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				login := vm.openAtLogin
 				renderSettingSwitch(c, p, "sw-autostart", "开机自启", "登录后静默运行", &login, func(v bool) {
 					vm.openAtLogin = v
@@ -1689,15 +2310,14 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 						ui.Text(c, "程序日志").FontSize(11).TextColor(p.textMuted)
 						ui.Text(c, nonEmpty(logPath, "未启用")).FontSize(11.5).TextColor(p.textSecondary).Wrap()
 					})
-					if ui.Button(c.Key("btn-open-logs"), "打开目录").Padding(5, 11).Radius(7).
-						Cursor(ui.CursorPointer).Tooltip("在文件管理器中定位程序日志文件").Clicked() {
+					if renderToolbarIconBtn(c, p, "btn-open-logs", "打开目录", "在文件管理器中定位程序日志文件", svgFolder, false, p.accent, p.accentSoft, p.borderStrong, false) {
 						if vm.app != nil {
 							vm.app.openLogDirectory()
 						}
 					}
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 					cliDesc := "未链接"
 					cliColor := p.textMuted
@@ -1717,7 +2337,11 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					if vm.cliStatusLoaded && vm.cliStatus.Installed {
 						btnLabel = "重新链接"
 					}
-					if applyPointerCursor(ui.Button(c.Key("btn-install-cli"), btnLabel).Disabled(vm.cliInstalling).Padding(5, 11).Radius(7), vm.cliInstalling).Clicked() {
+					cliTip := "将 fsbar 命令行链接到系统 PATH"
+					if vm.cliStatusLoaded && vm.cliStatus.Installed {
+						cliTip = "重新链接 fsbar 命令行到系统 PATH"
+					}
+					if renderToolbarIconBtn(c, p, "btn-install-cli", btnLabel, cliTip, svgLink, false, p.accent, p.accentSoft, p.borderStrong, vm.cliInstalling) {
 						if vm.app != nil {
 							vm.cliInstalling = true
 							vm.app.installCLILink()
@@ -1725,7 +2349,7 @@ func (vm *viewModel) renderSettingsView(c *ui.Context, p palette) {
 					}
 				})
 
-				ui.Divider(c)
+				renderSmartisanDivider(c, p)
 				vm.renderUpdateSection(c, p)
 			})
 		})
@@ -1790,8 +2414,7 @@ func (vm *viewModel) renderSysProxyServicesSection(c *ui.Context, p palette, sna
 				svcName := row.name
 				enabled := !row.excluded
 				rowKey := fmt.Sprintf("sysproxy-svc-%d", i)
-				ui.Row(c.Key(rowKey)).AlignItems(ui.Center).Gap(8).
-					Padding(6, 9).Radius(8).Background(p.cardElevated).Border(1, p.border).
+				applySmartisanWell(ui.Row(c.Key(rowKey)).AlignItems(ui.Center).Gap(8).Padding(6, 9), p, 8).
 					Children(func() {
 						ui.Row(c).Grow(1).AlignItems(ui.Center).Gap(6).Children(func() {
 							nameColor := p.text
@@ -1800,13 +2423,13 @@ func (vm *viewModel) renderSysProxyServicesSection(c *ui.Context, p palette, sna
 							}
 							ui.Text(c, svcName).FontSize(12).TextColor(nameColor).Ellipsis("…")
 							if row.excluded {
-								renderMiniTag(c, "已排除", p.warning, p.warningSoft)
+								renderMiniTag(c, p, "已排除", p.warning, p.warningSoft)
 							}
 							if row.missing {
-								renderMiniTag(c, "未检测到", p.textMuted, p.pillBg)
+								renderMiniTag(c, p, "未检测到", p.textMuted, p.pillBg)
 							}
 						})
-						if ui.Switch(c.Key(rowKey+"-sw"), &enabled).Cursor(ui.CursorPointer).Changed() {
+						if renderSmartisanSwitch(c, p, rowKey+"-sw", svcName, "", &enabled, false).Changed() {
 							next := enabled
 							toast := "已启用 " + svcName
 							if !next {
@@ -1970,7 +2593,14 @@ func (vm *viewModel) currentPrefs() config.AppPrefs {
 	if vm.app != nil {
 		return vm.app.prefs
 	}
-	return config.AppPrefs{ThemeMode: "system"}
+	return config.AppPrefs{ThemeMode: "system", UIStyle: vm.uiStyleOverride}
+}
+
+func (vm *viewModel) currentUIStyle() string {
+	if vm.uiStyleOverride != "" {
+		return config.NormalizeUIStyle(vm.uiStyleOverride)
+	}
+	return config.NormalizeUIStyle(vm.currentPrefs().UIStyle)
 }
 
 func (vm *viewModel) runAsync(fn func() error, okToast string) {
@@ -1990,57 +2620,63 @@ func (vm *viewModel) runAsync(fn func() error, okToast string) {
 }
 
 func renderToolbarIconBtn(c *ui.Context, p palette, key, label, tip string, svg *ui.SVG, active bool, activeFg, activeBg, activeBorder ui.Color, disabled bool) bool {
-	btn := ui.Box(c.Key(key)).Size(30, 30).Radius(8).Center().Label(label).Tooltip(tip)
+	btn := ui.ButtonBase(c.Key(key)).Size(smartisanControlHeight, smartisanControlHeight).
+		AlignItems(ui.Center).Center().Label(label)
+	if tip != "" {
+		btn.Tooltip(tip)
+	}
 	fg := p.textSecondary
+	hovered := !disabled && btn.Hovered()
 	if active {
-		btn.Background(activeBg).Border(1, activeBorder)
+		if p.smartisan {
+			// 拟物风激活态呈现物理按下凹陷锁定感 + 右上角发光指示点
+			applySmartisanPressed(btn, p, 7.5, activeBorder, hovered)
+		} else {
+			btn.Radius(8).Background(activeBg).Border(1, activeBorder)
+		}
 		fg = activeFg
 	} else {
-		btn.Background(p.card).Border(1, p.border)
+		applySmartisanButton(btn, p, 7.5, hovered)
 	}
 	if disabled {
-		btn.Opacity(0.5)
+		btn.Disabled(true).Opacity(0.5)
 	} else {
 		btn.Cursor(ui.CursorPointer)
-		if !active && btn.Hovered() {
-			btn.Background(p.cardHover)
+		if !active && hovered {
 			fg = p.text
 		}
 	}
 	btn.Children(func() {
-		ui.Icon(c, svg).Size(14.5, 14.5).TextColor(fg)
+		ui.Icon(c, svg).Size(14, 14).TextColor(fg)
+		if p.smartisan && active {
+			ui.Box(c).Absolute().Right(3.5).Top(3.5).Size(4.5, 4.5).Radius(99).
+				Background(activeFg).Shadow(0, 0, 4, 0.3, activeFg.Alpha(0.75))
+		}
 	})
 	return !disabled && btn.Clicked()
 }
 
-func renderPill(c *ui.Context, text string, fg, bg ui.Color) {
-	ui.Row(c).Padding(2, 6.5).Radius(99).Background(bg).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, text).FontSize(10).Bold().TextColor(fg).NoWrap()
-	})
+func renderPill(c *ui.Context, p palette, text string, fg, bg ui.Color) {
+	renderStylePill(c, p, text, fg, bg)
 }
 
-func renderMiniTag(c *ui.Context, text string, fg, bg ui.Color) {
-	ui.Row(c).Padding(1, 5).Radius(4.5).Background(bg).AlignItems(ui.Center).Children(func() {
-		ui.Text(c, text).FontSize(9.5).Bold().TextColor(fg).NoWrap()
-	})
+func renderMiniTag(c *ui.Context, p palette, text string, fg, bg ui.Color) {
+	renderStyleMiniTag(c, p, text, fg, bg)
 }
 
 func renderSectionCard(c *ui.Context, p palette, title string, body func()) {
-	ui.Column(c).Padding(12).Gap(9).Radius(12).Background(p.card).Border(1, p.border).Children(func() {
-		ui.Text(c, title).FontSize(11.5).Bold().TextColor(p.textMuted)
-		body()
-	})
+	renderSmartisanGroup(c, p, title, "", body)
 }
 
 func renderSettingSwitch(c *ui.Context, p palette, key, title, desc string, val *bool, onChange func(bool)) {
 	ui.Row(c.Key(key)).AlignItems(ui.Center).Gap(10).Children(func() {
 		ui.Column(c).Grow(1).Gap(2).Children(func() {
-			ui.Text(c, title).FontSize(12.5).TextColor(p.text)
+			ui.Text(c, title).FontSize(12.5).FontWeight(500).TextColor(p.text)
 			if desc != "" {
 				ui.Text(c, desc).FontSize(11).TextColor(p.textMuted)
 			}
 		})
-		if ui.Switch(c.Key(key+"-sw"), val).Cursor(ui.CursorPointer).Changed() {
+		if renderSmartisanSwitch(c, p, key+"-sw", title, "", val, false).Changed() {
 			onChange(*val)
 		}
 	})
@@ -2054,7 +2690,7 @@ func applyPointerCursor(el ui.Element, disabled bool) ui.Element {
 	return el
 }
 
-// renderSegmented 使用 SegmentedBase 渲染分段切换控件，并为每个分段项显式设置手型光标，
+// renderSegmented 使用 SegmentedBase 渲染锤子风格凹槽物理分段切换控件，并为每个分段项显式设置手型光标，
 // 避免 mygo 内置 Segmented 子项截断外层 CursorPointer 继承。
 func renderSegmented(c *ui.Context, p palette, selected *int, labels ...string) ui.Element {
 	return renderSegmentedWithPadX(c, p, selected, 0, labels...)
@@ -2063,32 +2699,46 @@ func renderSegmented(c *ui.Context, p palette, selected *int, labels ...string) 
 func renderSegmentedWithPadX(c *ui.Context, p palette, selected *int, padX float32, labels ...string) ui.Element {
 	t := c.Theme()
 	if padX <= 0 {
-		padX = t.Space(3.5)
+		padX = t.Space(3.2)
 	}
 	parts := ui.SegmentedBase(c, selected, len(labels))
 	g := parts.Track
-	g.AlignItems(ui.Stretch).Padding(t.Space(0.5)).Gap(t.Space(0.5)).
-		Radius(t.Radius).Background(t.Surface).Border(1, t.Border)
-	selectedBg := t.Background
-	if t.Dark {
-		selectedBg = t.SurfacePressed
-	}
-	segRadius := max(float32(0), t.Radius-2)
+	applySmartisanWell(g.Height(smartisanControlHeight).AlignItems(ui.Stretch).Padding(2.5).Gap(0), p, 7.5)
+	segRadius := float32(5.5)
 	g.Children(func() {
 		for i, label := range labels {
+			if i > 0 {
+				sepCol := ui.Color{}
+				if p.smartisan && i != *selected && (i-1) != *selected {
+					sepCol = p.sm.cardDivider
+				}
+				ui.Box(c).Width(1).Margin(4.5, 1).Background(sepCol)
+			}
 			s := parts.Segment(i)
-			s.Padding(t.Space(1.5), padX).Radius(segRadius).Cursor(ui.CursorPointer)
+			s.Padding(0, padX).Center().Radius(segRadius).Cursor(ui.CursorPointer)
 			if i == *selected {
-				s.Background(selectedBg).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.12))
+				if p.smartisan {
+					applySmartisanButton(s, p, segRadius, false)
+				} else {
+					selBg := t.Background
+					if t.Dark {
+						selBg = t.SurfacePressed
+					}
+					s.Background(selBg).Shadow(0, 1, 2, 0, ui.RGBA(0, 0, 0, 0.12))
+				}
 			} else if s.Hovered() {
-				s.Background(t.SurfaceHover)
+				s.Background(p.cardHover.Alpha(0.75))
 			}
 			s.Children(func() {
-				txt := ui.Text(c, label).SingleLine()
+				txt := ui.Text(c, label).FontSize(11.5).SingleLine()
 				if i == *selected {
-					txt.TextColor(p.text)
+					if p.smartisan {
+						txt.Bold().TextColor(p.text)
+					} else {
+						txt.TextColor(p.text)
+					}
 				} else {
-					txt.TextColor(p.textSecondary)
+					txt.TextColor(p.textMuted)
 				}
 			})
 		}

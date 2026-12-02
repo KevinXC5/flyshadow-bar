@@ -321,3 +321,52 @@ func TestUpdateAppPrefsPreservesOtherFieldsAndNormalizesServices(t *testing.T) {
 		t.Fatalf("保存 MainWindowPos 不应覆盖已有偏好: %+v", reloaded)
 	}
 }
+
+func TestNormalizeUIStyleAndPersistence(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", UIStyleSmartisan},
+		{"  ", UIStyleSmartisan},
+		{"smartisan", UIStyleSmartisan},
+		{" SMARTISAN ", UIStyleSmartisan},
+		{"classic", UIStyleClassic},
+		{"Classic", UIStyleClassic},
+		{"unknown", UIStyleSmartisan},
+	}
+	for _, tc := range cases {
+		if got := NormalizeUIStyle(tc.in); got != tc.want {
+			t.Fatalf("NormalizeUIStyle(%q) = %q, want %q", tc.in, got, tc.want)
+		}
+	}
+
+	dir := t.TempDir()
+	prefsPath := PrefsPathForConfig(filepath.Join(dir, "config.json"))
+	// 未持久化时默认值为空，经 NormalizeUIStyle 后默认启用拟物风格
+	if got := NormalizeUIStyle(LoadAppPrefs(prefsPath).UIStyle); got != UIStyleSmartisan {
+		t.Fatalf("默认界面风格应为 %q, got %q", UIStyleSmartisan, got)
+	}
+
+	if _, err := UpdateAppPrefs(prefsPath, func(p *AppPrefs) {
+		p.ThemeMode = "light"
+		p.UIStyle = UIStyleClassic
+	}); err != nil {
+		t.Fatalf("保存 UIStyle 失败: %v", err)
+	}
+	reloaded := LoadAppPrefs(prefsPath)
+	if reloaded.UIStyle != UIStyleClassic || reloaded.ThemeMode != "light" {
+		t.Fatalf("重新读取 UIStyle 异常: %+v", reloaded)
+	}
+
+	// 再次更新其他偏好不应覆盖 UIStyle
+	if _, err := UpdateAppPrefs(prefsPath, func(p *AppPrefs) {
+		p.ShowTraySpeed = true
+	}); err != nil {
+		t.Fatalf("更新 ShowTraySpeed 失败: %v", err)
+	}
+	reloaded = LoadAppPrefs(prefsPath)
+	if reloaded.UIStyle != UIStyleClassic || !reloaded.ShowTraySpeed {
+		t.Fatalf("更新其他字段不应覆盖 UIStyle: %+v", reloaded)
+	}
+}

@@ -116,18 +116,7 @@ func (vm *viewModel) renderConnectionsView(c *ui.Context, p palette) {
 				}
 				ui.Text(c, fmt.Sprintf("代理 %d · 直连 %d", proxyCnt, directCnt)).FontSize(10.5).TextColor(p.textMuted).NoWrap()
 			}
-			capBtn := ui.Row(c.Key("btn-open-capture")).Padding(3, 8).Radius(7).
-				Background(p.accentSoft).Border(1, p.borderStrong).AlignItems(ui.Center).Gap(4).
-				Cursor(ui.CursorPointer).Label("打开抓包分析窗口").Tooltip("在独立宽屏窗口中抓包查看 HTTP(S) 请求详情与 UDP 数据")
-			if capBtn.Hovered() {
-				capBtn.Opacity(0.9)
-			}
-			capBtn.Children(func() {
-				ui.Icon(c, svgActivity).Size(11.5, 11.5).TextColor(p.accent)
-				ui.Text(c, "抓包分析").FontSize(10.5).Bold().TextColor(p.accent).NoWrap()
-				ui.Icon(c, svgExternal).Size(10, 10).TextColor(p.accent)
-			})
-			if capBtn.Clicked() && vm.app != nil {
+			if renderToolbarIconBtn(c, p, "btn-open-capture", "打开抓包分析窗口", "在独立宽屏窗口中抓包查看 HTTP(S) 请求详情与 UDP 数据", svgExternal, false, p.accent, p.accentSoft, p.borderStrong, false) && vm.app != nil {
 				vm.app.openCaptureWindow(vm.connSearchQuery)
 			}
 		}
@@ -141,7 +130,7 @@ func (vm *viewModel) renderConnectionsView(c *ui.Context, p palette) {
 	// 1. 工具栏：搜索、排序、暂停/继续、手动刷新
 	var sortBtn ui.Element
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.SearchField(c.Key("conn-search"), &vm.connSearchQuery).Grow(1).Placeholder("搜索连接…")
+		applySmartisanInput(ui.SearchField(c.Key("conn-search"), &vm.connSearchQuery).Grow(1).Placeholder("搜索连接…"), p)
 
 		sortIcon := svgSortDesc
 		if vm.connSortAsc {
@@ -149,16 +138,15 @@ func (vm *viewModel) renderConnectionsView(c *ui.Context, p palette) {
 		}
 		sortActive := vm.connSortMenuOpen || vm.isCustomConnSort()
 		sortTip := fmt.Sprintf("排序：%s（%s）", connSortFieldLabel(vm.connSortField), vm.connSortDirText())
-		sortBtn = ui.Box(c.Key("conn-sort")).Size(30, 30).Radius(8).Center().
+		sortBtn = ui.Box(c.Key("conn-sort")).Size(smartisanControlHeight, smartisanControlHeight).Center().
 			Label("排序").Tooltip(sortTip).Cursor(ui.CursorPointer)
 		sortFg := p.textSecondary
 		if sortActive {
-			sortBtn.Background(p.accentSoft).Border(1, p.borderStrong)
+			applySmartisanPressed(sortBtn, p, 7.5, p.borderStrong, sortBtn.Hovered())
 			sortFg = p.accent
 		} else {
-			sortBtn.Background(p.card).Border(1, p.border)
+			applySmartisanButton(sortBtn, p, 7.5, sortBtn.Hovered())
 			if sortBtn.Hovered() {
-				sortBtn.Background(p.cardHover)
 				sortFg = p.text
 			}
 		}
@@ -202,22 +190,47 @@ func (vm *viewModel) renderConnectionsView(c *ui.Context, p palette) {
 		ui.Text(c, "可直接点击直连/代理按钮快速添加规则").FontSize(10.5).TextColor(p.textMuted).Ellipsis("…")
 	})
 
-	// 3. 连接列表（右侧独立细滚动条槽道）
+	// 3. 拟物风整块圆角分组连接列表卡片 + 内部 1px 细横线；简约风独立卡片
 	ui.Scroll(c.Key("conns-scroll")).Grow(1).Margin(0, -10, 0, 0).Children(func() {
-		ui.Column(c).Gap(5).Padding(0, 10, 6, 0).Children(func() {
+		if !p.smartisan {
+			ui.Column(c).Gap(5).Padding(0, 10, 6, 0).Children(func() {
+				if len(filtered) == 0 {
+					emptyText := "无匹配连接"
+					if len(vm.connections) == 0 {
+						emptyText = "暂无活跃连接"
+					}
+					ui.Column(c).Padding(28, 16).Center().Children(func() {
+						ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
+					})
+					return
+				}
+				for i, conn := range filtered {
+					vm.renderConnectionRow(c, p, i, conn)
+				}
+			})
+			return
+		}
+		ui.Column(c).Padding(0, 10, 6, 0).Children(func() {
 			if len(filtered) == 0 {
 				emptyText := "无匹配连接"
 				if len(vm.connections) == 0 {
 					emptyText = "暂无活跃连接"
 				}
-				ui.Column(c).Padding(28, 16).Center().Children(func() {
+				applySmartisanCard(ui.Column(c).Padding(28, 16).Center(), p, 12).Children(func() {
 					ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
 				})
 				return
 			}
-			for i, conn := range filtered {
-				vm.renderConnectionRow(c, p, i, conn)
-			}
+			applySmartisanCard(ui.Column(c).Clip(), p, 12).Children(func() {
+				for i, conn := range filtered {
+					if i > 0 {
+						ui.Box(c).Padding(0, 12).Children(func() {
+							renderSmartisanDivider(c, p)
+						})
+					}
+					vm.renderConnectionRow(c, p, i, conn)
+				}
+			})
 		})
 	})
 }
@@ -235,8 +248,7 @@ func (vm *viewModel) renderProcessTrafficView(c *ui.Context, p palette) {
 	}
 
 	// 1. 顶部汇总卡片：突出展示代理总流量、上下行明细、直连对比与统计起始时间
-	ui.Row(c).Padding(8, 11).Radius(10).Background(p.card).Border(1, p.border).
-		AlignItems(ui.Center).Gap(10).Children(func() {
+	applySmartisanCard(ui.Row(c).Padding(9, 12).AlignItems(ui.Center).Gap(10), p, 11.5).Children(func() {
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2.5).Children(func() {
 			titleLabel := "代理累计流量"
 			focusUp, focusDown := stats.TotalProxyUpload, stats.TotalProxyDownload
@@ -277,7 +289,7 @@ func (vm *viewModel) renderProcessTrafficView(c *ui.Context, p palette) {
 
 	// 2. 工具栏：搜索进程、排序维度、暂停/继续、手动刷新
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.SearchField(c.Key("proc-search"), &vm.procSearchQuery).Grow(1).Placeholder("搜索进程名…")
+		applySmartisanInput(ui.SearchField(c.Key("proc-search"), &vm.procSearchQuery).Grow(1).Placeholder("搜索进程名…"), p)
 
 		sortIdx := int(vm.procSortField)
 		if renderSegmented(c.Key("proc-sort-seg"), p, &sortIdx, "流量", "速率", "连接").Changed() {
@@ -309,23 +321,9 @@ func (vm *viewModel) renderProcessTrafficView(c *ui.Context, p palette) {
 		ui.Text(c, "点击进程可查看其活跃连接").FontSize(10.5).TextColor(p.textMuted).Ellipsis("…")
 	})
 
-	// 4. 进程流量排行列表
+	// 4. 进程流量排行列表（拟物风整块分组大卡片 + 内部细线；简约风独立卡片）
 	ui.Scroll(c.Key("proc-traffic-scroll")).Grow(1).Margin(0, -10, 0, 0).Children(func() {
-		ui.Column(c).Gap(5).Padding(0, 10, 6, 0).Children(func() {
-			if len(filtered) == 0 {
-				emptyText := "暂无进程流量记录"
-				if strings.TrimSpace(vm.procSearchQuery) != "" {
-					emptyText = "无匹配进程"
-				} else if vm.procOnlyProxy && len(stats.Processes) > 0 {
-					emptyText = "暂无走代理的进程流量（可切换至「全部」查看直连）"
-				}
-				ui.Column(c).Padding(28, 16).Center().Children(func() {
-					ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
-				})
-				return
-			}
-
-			// 进度条按当前列表首位或总流量计算占比：占比标签使用占总流量百分比，进度条使用占榜首比例更直观对比差距
+		renderListBody := func() {
 			var sumBytes int64
 			var maxBytes int64
 			for _, item := range filtered {
@@ -336,8 +334,43 @@ func (vm *viewModel) renderProcessTrafficView(c *ui.Context, p palette) {
 				}
 			}
 			for i, item := range filtered {
+				if p.smartisan && i > 0 {
+					ui.Box(c).Padding(0, 12).Children(func() {
+						renderSmartisanDivider(c, p)
+					})
+				}
 				vm.renderProcessTrafficRow(c, p, i, item, sumBytes, maxBytes)
 			}
+		}
+
+		emptyText := "暂无进程流量记录"
+		if strings.TrimSpace(vm.procSearchQuery) != "" {
+			emptyText = "无匹配进程"
+		} else if vm.procOnlyProxy && len(stats.Processes) > 0 {
+			emptyText = "暂无走代理的进程流量（可切换至「全部」查看直连）"
+		}
+
+		if !p.smartisan {
+			ui.Column(c).Gap(5).Padding(0, 10, 6, 0).Children(func() {
+				if len(filtered) == 0 {
+					ui.Column(c).Padding(28, 16).Center().Children(func() {
+						ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
+					})
+					return
+				}
+				renderListBody()
+			})
+			return
+		}
+
+		ui.Column(c).Padding(0, 10, 6, 0).Children(func() {
+			if len(filtered) == 0 {
+				applySmartisanCard(ui.Column(c).Padding(28, 16).Center(), p, 12).Children(func() {
+					ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
+				})
+				return
+			}
+			applySmartisanCard(ui.Column(c).Clip(), p, 12).Children(renderListBody)
 		})
 	})
 }
@@ -363,16 +396,22 @@ func (vm *viewModel) renderProcessTrafficRow(c *ui.Context, p palette, rankIdx i
 		}
 	}
 
-	row := ui.Column(c.Key(fmt.Sprintf("proc-row-%s", item.ProcessName))).
-		Padding(7.5, 10).Gap(5.5).Radius(10).
-		Background(p.card).Border(1, p.border).Cursor(ui.CursorPointer)
-	if row.Hovered() {
-		row.Background(p.cardHover)
+	row := ui.Column(c.Key(fmt.Sprintf("proc-row-%s", item.ProcessName))).Gap(5.5).Cursor(ui.CursorPointer)
+	if p.smartisan {
+		row.Padding(8, 11)
+		if row.Hovered() {
+			row.Background(p.cardHover)
+		}
+	} else {
+		row.Padding(7.5, 10).Radius(10).Background(p.card).Border(1, p.border)
+		if row.Hovered() {
+			row.Background(p.cardHover)
+		}
 	}
 
 	row.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			// 左侧排名徽章
+			// 左侧排名徽章（拟物微凸小牌）
 			rankBg := p.pillBg
 			rankFg := p.textMuted
 			if rankIdx == 0 && focusBytes > 0 {
@@ -382,8 +421,17 @@ func (vm *viewModel) renderProcessTrafficRow(c *ui.Context, p palette, rankIdx i
 				rankBg = p.cardElevated
 				rankFg = p.textSecondary
 			}
-			ui.Box(c).Size(22, 22).Radius(6).Background(rankBg).Center().Children(func() {
-				ui.Text(c, fmt.Sprintf("%d", rankIdx+1)).FontSize(10.5).Bold().TextColor(rankFg).NoWrap()
+			rankBox := ui.Box(c).Size(22, 22).Radius(6).Center()
+			if p.smartisan {
+				applySmartisanButton(rankBox, p, 6, false)
+				if rankIdx == 0 && focusBytes > 0 {
+					rankBox.Border(1, p.borderStrong)
+				}
+			} else {
+				rankBox.Background(rankBg)
+			}
+			rankBox.Children(func() {
+				ui.Text(c, fmt.Sprintf("%d", rankIdx+1)).FontSize(10.5).Bold().FontFeatures("tnum").TextColor(rankFg).NoWrap()
 			})
 
 			// 中间：进程名 + 实时速率与连接元标签
@@ -396,17 +444,17 @@ func (vm *viewModel) renderProcessTrafficRow(c *ui.Context, p palette, rankIdx i
 						if liveDown == 0 {
 							speedText = "↑" + FormatSpeed(liveUp)
 						}
-						renderMiniTag(c, speedText, p.accent, p.accentSoft)
+						renderMiniTag(c, p, speedText, p.accent, p.accentSoft)
 					}
 				})
 				ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 					if activeConns > 0 {
-						renderMiniTag(c, fmt.Sprintf("%d 活跃", activeConns), p.success, p.successSoft)
+						renderMiniTag(c, p, fmt.Sprintf("%d 活跃", activeConns), p.success, p.successSoft)
 					}
-					ui.Text(c, fmt.Sprintf("累计 %d 连接", item.TotalConns)).FontSize(10).TextColor(p.textMuted).NoWrap()
+					ui.Text(c, fmt.Sprintf("累计 %d 连接", item.TotalConns)).FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 					if !vm.procOnlyProxy && item.DirectTotalBytes() > 0 {
 						ui.Text(c, fmt.Sprintf("代理 %s · 直连 %s", FormatBytes(item.ProxyTotalBytes()), FormatBytes(item.DirectTotalBytes()))).
-							FontSize(10).TextColor(p.textMuted).Ellipsis("…")
+							FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).Ellipsis("…")
 					}
 				})
 			})
@@ -414,26 +462,43 @@ func (vm *viewModel) renderProcessTrafficRow(c *ui.Context, p palette, rankIdx i
 			// 右侧：累计流量 + 占比 + 上下行明细
 			ui.Column(c).AlignItems(ui.End).Gap(2).Children(func() {
 				ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-					ui.Text(c, FormatBytes(focusBytes)).FontSize(12.5).Bold().TextColor(p.text).NoWrap()
+					ui.Text(c, FormatBytes(focusBytes)).FontSize(12.5).Bold().FontFeatures("tnum").TextColor(p.text).NoWrap()
 					if sharePct > 0 {
 						pctStr := fmt.Sprintf("%.1f%%", sharePct)
 						if sharePct < 0.1 {
 							pctStr = "<0.1%"
 						}
-						renderMiniTag(c, pctStr, p.accent, p.accentSoft)
+						renderMiniTag(c, p, pctStr, p.accent, p.accentSoft)
 					}
 				})
 				ui.Text(c, fmt.Sprintf("↑%s ↓%s", FormatBytes(focusUp), FormatBytes(focusDown))).
-					FontSize(10).TextColor(p.textMuted).NoWrap()
+					FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 			})
 		})
 
-		// 底部细占比进度条
+		// 底部细占比进度条（拟物微凹槽发光条 / 简约细条）
 		barColor := p.accent
 		if !vm.procOnlyProxy && item.ProxyTotalBytes() == 0 && item.DirectTotalBytes() > 0 {
 			barColor = p.success
 		}
-		ui.Progress(c.Key("bar"), barRatio).Height(3.5).Radius(99).Background(p.pillBg).TextColor(barColor)
+		if p.smartisan {
+			applySmartisanWell(ui.Box(c.Key("bar")).Height(5), p, 99).Draw(func(pt *ui.Painter, r ui.Rect) {
+				if r.W <= 2 || barRatio <= 0 {
+					return
+				}
+				fillW := max(float32(5), (r.W-2)*float32(barRatio))
+				if fillW > r.W-2 {
+					fillW = r.W - 2
+				}
+				pt.FillGradient(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: fillW, H: r.H - 2}, ui.LinearGradient{
+					From:  barColor,
+					To:    barColor.Alpha(0.78),
+					Angle: 180,
+				}, 99)
+			})
+		} else {
+			ui.Progress(c.Key("bar"), barRatio).Height(3.5).Radius(99).Background(p.pillBg).TextColor(barColor)
+		}
 	})
 
 	if row.Clicked() {
@@ -517,15 +582,9 @@ func (vm *viewModel) renderConnSortPopover(c *ui.Context, p palette, anchor ui.E
 	if !vm.connSortMenuOpen {
 		return
 	}
-	shadowAlpha := float32(0.14)
-	if c.Theme().Dark {
-		shadowAlpha = 0.34
-	}
 	ui.PopoverBase(c.Key("conn-sort-popover"), anchor, &vm.connSortMenuOpen, func(panel ui.Element) {
-		panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).
-			Width(218).Padding(6).Radius(11).
-			Background(p.card).Border(1, p.borderStrong).
-			Shadow(0, 6, 18, 0, ui.RGBA(0, 0, 0, shadowAlpha)).
+		applyStyleModalPanel(panel.AttachTo(anchor, ui.AnchorBottomRight, ui.AnchorTopRight).Margin(6, 0, 0, 0).
+			Width(224).Padding(6), p, c.Theme().Dark, 11).
 			Children(func() {
 				ui.Column(c).Gap(3).Children(func() {
 					ui.Row(c).Padding(2, 6, 3, 6).AlignItems(ui.Center).Children(func() {
@@ -581,25 +640,7 @@ func (vm *viewModel) renderConnSortDirChip(c *ui.Context, p palette, field connS
 	if asc {
 		key = "asc"
 	}
-	chip := ui.Row(c.Key(key)).Padding(2.5, 6).Radius(6).Center().
-		Cursor(ui.CursorPointer).Label(a11yLabel)
-	if selected {
-		chip.Background(p.accentSoft).Border(1, p.borderStrong)
-	} else {
-		chip.Background(p.cardElevated).Border(1, p.border)
-		if chip.Hovered() {
-			chip.Background(p.cardHover)
-		}
-	}
-	chip.Children(func() {
-		txt := ui.Text(c, text).FontSize(10.5).NoWrap()
-		if selected {
-			txt.Bold().TextColor(p.accent)
-		} else {
-			txt.TextColor(p.textSecondary)
-		}
-	})
-	if chip.Clicked() {
+	if renderSelectableChip(c, p, key, a11yLabel, text, "", selected, p.accent, p.accentSoft, 6) {
 		vm.connSortField = field
 		vm.connSortAsc = asc
 		vm.connSortMenuOpen = false
@@ -609,8 +650,16 @@ func (vm *viewModel) renderConnSortDirChip(c *ui.Context, p palette, field connS
 func (vm *viewModel) renderConnectionRow(c *ui.Context, p palette, idx int, conn core.ConnectionInfo) {
 	key := fmt.Sprintf("conn-%d-%s", idx, conn.CloseKey())
 
-	ui.Row(c.Key(key)).Padding(7, 10).Radius(10).Background(p.card).Border(1, p.border).
-		AlignItems(ui.Center).Gap(8).Children(func() {
+	row := ui.Row(c.Key(key)).AlignItems(ui.Center).Gap(7)
+	if p.smartisan {
+		row.Padding(7.5, 11)
+		if row.Hovered() {
+			row.Background(p.cardHover)
+		}
+	} else {
+		row.Padding(7, 10).Radius(10).Background(p.card).Border(1, p.border)
+	}
+	row.Children(func() {
 
 		// 左侧目标信息与元标签（点击可直接在抓包分析大窗口中按该域名过滤查看请求）
 		leftCol := ui.Column(c.Key("inspect")).Grow(1).MinWidth(0).Gap(2.5).
@@ -624,16 +673,13 @@ func (vm *viewModel) renderConnectionRow(c *ui.Context, p palette, idx int, conn
 
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 				if conn.Protocol != "" {
-					renderMiniTag(c, strings.ToUpper(conn.Protocol), p.textSecondary, p.pillBg)
+					renderMiniTag(c, p, strings.ToUpper(conn.Protocol), p.textSecondary, p.pillBg)
 				}
 				routeFg, routeBg, routeLabel := connRouteStyle(conn.ProxyType, p)
-				renderMiniTag(c, routeLabel, routeFg, routeBg)
+				renderMiniTag(c, p, routeLabel, routeFg, routeBg)
 				if conn.ProcessName != "" {
 					procLabel := compactProcessLabel(conn.ProcessName, 16)
-					ui.Row(c).Padding(1, 5).Radius(4.5).Background(p.pillBg).
-						AlignItems(ui.Center).Tooltip(conn.ProcessName).Children(func() {
-						ui.Text(c, procLabel).FontSize(9.5).Bold().TextColor(p.textSecondary).NoWrap()
-					})
+					renderMiniTag(c, p, procLabel, p.textSecondary, p.pillBg)
 				}
 				trafficTip := fmt.Sprintf("实时 ↑%s ↓%s · 累计 ↑%s ↓%s",
 					FormatSpeed(conn.UploadTraffic), FormatSpeed(conn.DownloadTraffic),
@@ -643,13 +689,13 @@ func (vm *viewModel) renderConnectionRow(c *ui.Context, p palette, idx int, conn
 					if conn.DownloadTraffic > 0 {
 						speedColor = p.accent
 					}
-					ui.Text(c, "↓"+FormatSpeed(conn.DownloadTraffic)).FontSize(10).Bold().
+					ui.Text(c, "↓"+FormatSpeed(conn.DownloadTraffic)).FontSize(10).Bold().FontFeatures("tnum").
 						TextColor(speedColor).NoWrap().Tooltip(trafficTip)
-					ui.Text(c, "总↓"+FormatBytes(conn.DownloadTrafficTotal)).FontSize(10).
+					ui.Text(c, "总↓"+FormatBytes(conn.DownloadTrafficTotal)).FontSize(10).FontFeatures("tnum").
 						TextColor(p.textMuted).NoWrap().Tooltip(trafficTip)
 				} else {
 					traffic := fmt.Sprintf("↑%s ↓%s", FormatBytes(conn.UploadTrafficTotal), FormatBytes(conn.DownloadTrafficTotal))
-					ui.Text(c, traffic).FontSize(10).TextColor(p.textMuted).NoWrap().Tooltip(trafficTip)
+					ui.Text(c, traffic).FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap().Tooltip(trafficTip)
 				}
 			})
 		})
@@ -661,28 +707,16 @@ func (vm *viewModel) renderConnectionRow(c *ui.Context, p palette, idx int, conn
 			vm.app.openCaptureWindow(filter)
 		}
 
-		// 右侧快捷操作：加直连 / 加代理 / 断开
+		// 右侧快捷操作：拟物微凸键帽（直连 / 代理）+ 24x24 实体断开键，严格等高 24px
 		if conn.TargetAddr != "" {
-			if ui.Button(c.Key("add-direct"), "直连").Padding(3, 7).Radius(6).
-				TextColor(p.success).Cursor(ui.CursorPointer).Tooltip("加为直连规则").Clicked() {
+			if renderCompactActionBtn(c, p, "add-direct", "直连", "加为直连规则", p.success, false) {
 				vm.quickAddRuleFromConn(conn, 0)
 			}
-			if ui.Button(c.Key("add-proxy"), "代理").Padding(3, 7).Radius(6).
-				TextColor(p.accent).Cursor(ui.CursorPointer).Tooltip("加为代理规则").Clicked() {
+			if renderCompactActionBtn(c, p, "add-proxy", "代理", "加为代理规则", p.accent, false) {
 				vm.quickAddRuleFromConn(conn, 2)
 			}
 		}
-		closeBtn := ui.Box(c.Key("close")).Size(24, 24).Center().Radius(6).
-			Cursor(ui.CursorPointer).Label("断开连接").Tooltip("断开连接")
-		closeColor := p.textMuted
-		if closeBtn.Hovered() {
-			closeBtn.Background(p.dangerSoft)
-			closeColor = p.danger
-		}
-		closeBtn.Children(func() {
-			ui.Icon(c, svgClose).Size(13, 13).TextColor(closeColor)
-		})
-		if closeBtn.Clicked() {
+		if renderMiniIconBtn(c, p, "close", "断开连接", "断开连接", svgClose, 24, 12.5, false, true) {
 			closeKey := conn.CloseKey()
 			vm.runAsync(func() error {
 				vm.app.eng.CloseConnection(closeKey)

@@ -37,11 +37,22 @@ type captureViewModel struct {
 	mitmHostDraft  string
 	togglingProxy  bool
 	// TUN 全机抓包二次确认弹窗状态
-	tunModalOpen   bool
-	tunBusy        bool
-	tunModalErr    string
-	toastMsg       string
-	toastExpiresAt time.Time
+	tunModalOpen    bool
+	tunBusy         bool
+	tunModalErr     string
+	uiStyleOverride string
+	toastMsg        string
+	toastExpiresAt  time.Time
+}
+
+func (vm *captureViewModel) isSmartisan() bool {
+	if vm.uiStyleOverride != "" {
+		return config.NormalizeUIStyle(vm.uiStyleOverride) == config.UIStyleSmartisan
+	}
+	if vm.app != nil {
+		return config.NormalizeUIStyle(vm.app.prefs.UIStyle) == config.UIStyleSmartisan
+	}
+	return true
 }
 
 func newCaptureViewModel(app *App) *captureViewModel {
@@ -117,20 +128,31 @@ func (vm *captureViewModel) render(c *ui.Context) {
 	}
 
 	base := c.Theme()
-	p := paletteFor(base.Dark)
+	p := paletteForStyle(base.Dark, vm.isSmartisan())
 	themed := *base.WithAccent(p.accent)
 	themed.Background = p.canvas
-	themed.Radius = 9
+	themed.Surface = p.card
+	themed.SurfaceHover = p.cardHover
+	themed.SurfacePressed = p.cardElevated
+	themed.Border = p.border
+	themed.Text = p.text
+	themed.TextMuted = p.textMuted
+	themed.Radius = 8.5
+	if !p.smartisan {
+		themed.Radius = 9
+	}
 	c.SetTheme(&themed)
 
 	ui.Column(c).Fill().Background(p.canvas).Children(func() {
 		vm.renderHeaderBar(c, p)
-		vm.renderFilterBar(c, p)
+		applySmartisanCanvas(ui.Column(c).Grow(1).MinHeight(0), p).Children(func() {
+			vm.renderFilterBar(c, p)
 
-		// 主工作区：左侧请求列表（约 44%）+ 右侧详情面板（约 56%）
-		ui.Row(c).Grow(1).MinHeight(0).Padding(8, 12, 12, 12).Gap(10).AlignItems(ui.Stretch).Children(func() {
-			vm.renderEntryListPane(c, p)
-			vm.renderDetailPane(c, p)
+			// 主工作区：左侧请求列表（约 36%）+ 右侧详情面板（约 64%）
+			ui.Row(c).Grow(1).MinHeight(0).Padding(8, 12, 12, 12).Gap(10).AlignItems(ui.Stretch).Children(func() {
+				vm.renderEntryListPane(c, p)
+				vm.renderDetailPane(c, p)
+			})
 		})
 	})
 
@@ -145,194 +167,263 @@ func (vm *captureViewModel) renderHeaderBar(c *ui.Context, p palette) {
 	leftPad := max(bar.Left+12, 14)
 	rightPad := max(bar.Right+12, 14)
 
-	ui.Column(c).Background(p.card).Children(func() {
-		ui.Row(c).Height(barH).Padding(0, rightPad, 0, leftPad).AlignItems(ui.Center).Gap(10).
+	headerShell := ui.Column(c)
+	if p.smartisan {
+		headerShell.LinearGradient(ui.LinearGradient{
+			From:  p.sm.chromeTopFrom,
+			To:    p.sm.chromeTopTo,
+			Angle: 180,
+		}).InsetShadow(0, 1, 0, 0, p.sm.chromeHighlight).
+			Shadow(0, 1, 3, 0, p.sm.cardShadow)
+	} else {
+		headerShell.Background(p.card)
+	}
+
+	headerShell.Children(func() {
+		ui.Row(c).Height(barH).Padding(0, rightPad, 0, leftPad).AlignItems(ui.Center).Gap(8).
 			DragWindow().Children(func() {
-		// 左侧应用标识与标题
-		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center().Children(func() {
-				ui.Icon(c, svgActivity).Size(14, 14).TextColor(p.accent)
-			})
-			ui.Text(c, "抓包分析").FontSize(14).Bold().TextColor(p.text).NoWrap()
-			if st.Enabled {
-				scopePrefix := "代理抓包"
-				if st.TunActive {
-					scopePrefix = "全机抓包 (TUN)"
-				}
-				statusText := fmt.Sprintf("%s · :%d", scopePrefix, st.ProxyPort)
-				fg, bg := p.danger, p.dangerSoft
-				if st.Paused {
-					statusText = fmt.Sprintf("已暂停 · :%d", st.ProxyPort)
-					fg, bg = p.warning, p.warningSoft
-				}
-				renderPill(c, statusText, fg, bg)
-			} else {
-				renderPill(c, "未开启（零开销直连模式）", p.textMuted, p.pillBg)
-			}
-		})
-
-		ui.Spacer(c)
-
-		// 录制控制按钮组
-		if !st.Enabled {
-			startBtn := ui.Row(c.Key("cap-start")).Padding(5, 11).Radius(7.5).
-				Background(p.accent).AlignItems(ui.Center).Gap(5).Label("开启抓包")
-			if vm.togglingProxy {
-				startBtn.Opacity(0.6)
-			} else {
-				startBtn.Cursor(ui.CursorPointer)
-				if startBtn.Hovered() {
-					startBtn.Opacity(0.92)
-				}
-			}
-			startBtn.Children(func() {
-				if vm.togglingProxy {
-					ui.Spinner(c).Size(11, 11)
+			// 左侧应用标识与标题（拟物风采用圆形金属硬件徽章，录制中点亮朱砂红）
+			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
+				if p.smartisan {
+					badge := ui.Box(c).Size(28, 28).Radius(99).Center()
+					if st.Enabled && !st.Paused {
+						badge.LinearGradient(ui.LinearGradient{From: p.sm.badgeErrFrom, To: p.sm.badgeErrTo, Angle: 180}).
+							Border(1, p.danger.Alpha(0.45)).
+							InsetShadow(0, 1, 0, 0, p.sm.badgeHighlight).
+							Shadow(0, 1.5, 5, 0, p.danger.Alpha(0.32))
+						badge.Children(func() {
+							ui.Icon(c, svgActivity).Size(14, 14).TextColor(ui.Hex("#ffffff"))
+						})
+					} else if st.Enabled && st.Paused {
+						badge.LinearGradient(ui.LinearGradient{From: p.sm.badgeWarnFrom, To: p.sm.badgeWarnTo, Angle: 180}).
+							Border(1, p.warning.Alpha(0.45)).
+							InsetShadow(0, 1, 0, 0, p.sm.badgeHighlight)
+						badge.Children(func() {
+							ui.Icon(c, svgActivity).Size(14, 14).TextColor(ui.Hex("#ffffff"))
+						})
+					} else {
+						badge.LinearGradient(ui.LinearGradient{From: p.sm.badgeOffFrom, To: p.sm.badgeOffTo, Angle: 180}).
+							Border(1, p.sm.badgeOffBorder).
+							InsetShadow(0, 1, 2.5, 0, p.sm.wellInsetShadow)
+						badge.Children(func() {
+							ui.Icon(c, svgActivity).Size(14, 14).TextColor(p.sm.badgeOffIcon)
+						})
+					}
 				} else {
-					ui.Icon(c, svgPlay).Size(11, 11).TextColor(ui.Hex("#ffffff"))
+					ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center().Children(func() {
+						ui.Icon(c, svgActivity).Size(14, 14).TextColor(p.accent)
+					})
 				}
-				ui.Text(c, "开启抓包").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				ui.Text(c, "抓包分析").FontSize(14).Bold().TextColor(p.text).NoWrap()
+				if st.Enabled {
+					scopePrefix := "代理抓包"
+					if st.TunActive {
+						scopePrefix = "全机抓包 (TUN)"
+					}
+					statusText := fmt.Sprintf("%s · :%d", scopePrefix, st.ProxyPort)
+					fg, bg := p.danger, p.dangerSoft
+					if st.Paused {
+						statusText = fmt.Sprintf("已暂停 · :%d", st.ProxyPort)
+						fg, bg = p.warning, p.warningSoft
+					}
+					renderPill(c, p, statusText, fg, bg)
+				} else {
+					renderPill(c, p, "未开启（零开销直连模式）", p.textMuted, p.pillBg)
+				}
 			})
-			if !vm.togglingProxy && startBtn.Clicked() {
-				vm.togglingProxy = true
-				vm.toggleCaptureProxy(true)
+
+			ui.Spacer(c)
+
+			// 录制控制按钮组（统一 28px 标准高度）
+			if !st.Enabled {
+				startBtn := ui.ButtonBase(c.Key("cap-start")).Height(smartisanControlHeight).Padding(0, 11).
+					AlignItems(ui.Center).Gap(5).Label("开启抓包")
+				if vm.togglingProxy {
+					applySmartisanPrimaryButton(startBtn, p, p.accent, 7.5, false)
+					startBtn.Disabled(true).Opacity(0.6)
+				} else {
+					startBtn.Cursor(ui.CursorPointer)
+					applySmartisanPrimaryButton(startBtn, p, p.accent, 7.5, startBtn.Hovered())
+				}
+				startBtn.Children(func() {
+					if vm.togglingProxy {
+						ui.Spinner(c).Size(11, 11)
+					} else {
+						ui.Icon(c, svgPlay).Size(11, 11).TextColor(ui.Hex("#ffffff"))
+					}
+					ui.Text(c, "开启抓包").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if !vm.togglingProxy && startBtn.Clicked() {
+					vm.togglingProxy = true
+					vm.toggleCaptureProxy(true)
+				}
+			} else {
+				// 暂停/继续
+				pauseLabel := "暂停"
+				pauseIcon := svgPause
+				if st.Paused {
+					pauseLabel = "继续"
+					pauseIcon = svgPlay
+				}
+				pauseBtn := ui.ButtonBase(c.Key("cap-pause")).Height(smartisanControlHeight).Padding(0, 9.5).
+					AlignItems(ui.Center).Gap(4.5).Cursor(ui.CursorPointer).Label(pauseLabel)
+				if st.Paused {
+					applySmartisanPressed(pauseBtn, p, 7.5, p.warning.Alpha(0.5), pauseBtn.Hovered())
+				} else {
+					applySmartisanButton(pauseBtn, p, 7.5, pauseBtn.Hovered())
+				}
+				pauseFg := p.textSecondary
+				if st.Paused {
+					pauseFg = p.warning
+				}
+				pauseBtn.Children(func() {
+					ui.Icon(c, pauseIcon).Size(11.5, 11.5).TextColor(pauseFg)
+					ui.Text(c, pauseLabel).FontSize(11.5).FontWeight(500).TextColor(pauseFg).NoWrap()
+				})
+				if pauseBtn.Clicked() && vm.app != nil && vm.app.eng != nil {
+					vm.app.eng.SetCapturePaused(!st.Paused)
+					vm.status = vm.app.eng.CaptureStatus()
+				}
+
+				// 停止抓包（还原直连零开销）
+				stopBtn := ui.ButtonBase(c.Key("cap-stop")).Height(smartisanControlHeight).Padding(0, 10).
+					AlignItems(ui.Center).Gap(5).Label("停止抓包")
+				if vm.togglingProxy {
+					applySmartisanPressed(stopBtn, p, 7.5, p.danger.Alpha(0.55), false)
+					stopBtn.Disabled(true).Opacity(0.6)
+				} else {
+					stopBtn.Cursor(ui.CursorPointer)
+					if p.smartisan {
+						applySmartisanPressed(stopBtn, p, 7.5, p.danger.Alpha(0.55), stopBtn.Hovered())
+					} else {
+						stopBtn.Radius(7.5).Background(p.dangerSoft).Border(1, p.danger)
+					}
+				}
+				stopBtn.Children(func() {
+					if vm.togglingProxy {
+						ui.Spinner(c).Size(11, 11)
+					} else {
+						renderStatusLed(c, p.danger, 6.5, p.smartisan)
+					}
+					ui.Text(c, "停止抓包").FontSize(11.5).Bold().TextColor(p.danger).NoWrap()
+				})
+				if !vm.togglingProxy && stopBtn.Clicked() {
+					vm.togglingProxy = true
+					vm.toggleCaptureProxy(false)
+				}
 			}
-		} else {
-			// 暂停/继续
-			pauseLabel := "暂停"
-			pauseIcon := svgPause
-			if st.Paused {
-				pauseLabel = "继续"
-				pauseIcon = svgPlay
-			}
-			pauseBtn := ui.Row(c.Key("cap-pause")).Padding(5, 9).Radius(7.5).
-				Background(p.cardElevated).Border(1, p.border).AlignItems(ui.Center).Gap(4.5).
-				Cursor(ui.CursorPointer).Label(pauseLabel)
-			if pauseBtn.Hovered() {
-				pauseBtn.Background(p.cardHover)
-			}
-			pauseBtn.Children(func() {
-				ui.Icon(c, pauseIcon).Size(11.5, 11.5).TextColor(p.textSecondary)
-				ui.Text(c, pauseLabel).FontSize(11.5).TextColor(p.textSecondary).NoWrap()
-			})
-			if pauseBtn.Clicked() && vm.app != nil && vm.app.eng != nil {
-				vm.app.eng.SetCapturePaused(!st.Paused)
+
+			// 清空记录（统一 28x28 图标物理方键）
+			if renderToolbarIconBtn(c, p, "cap-clear", "清空", "清空内存中的所有抓包记录", svgTrash, false, p.danger, p.dangerSoft, p.danger, false) && vm.app != nil && vm.app.eng != nil {
+				vm.app.eng.ClearCapture()
+				vm.entries = nil
+				vm.selectedID = 0
 				vm.status = vm.app.eng.CaptureStatus()
 			}
 
-			// 停止抓包（还原直连零开销）
-			stopBtn := ui.Row(c.Key("cap-stop")).Padding(5, 10).Radius(7.5).
-				Background(p.dangerSoft).Border(1, p.danger).AlignItems(ui.Center).Gap(4.5).Label("停止抓包")
-			if vm.togglingProxy {
-				stopBtn.Opacity(0.6)
-			} else {
-				stopBtn.Cursor(ui.CursorPointer)
+			// 捕获范围（代理流量 vs 全机流量 TUN）入口按钮
+			tunText := "抓全部流量 (TUN)"
+			tunTip := "当前仅捕获走本地代理端口的流量；点击开启 TUN 模式以捕获全部应用流量"
+			tunFg, tunBg, tunBorder := p.textSecondary, p.cardElevated, p.border
+			if st.TunActive {
+				if st.TunDevice != "" {
+					tunText = "全部流量 · " + st.TunDevice
+				} else {
+					tunText = "全部流量 (TUN)"
+				}
+				tunTip = "TUN 模式已开启，正在接管全机流量；点击查看或关闭"
+				tunFg, tunBg, tunBorder = p.success, p.successSoft, p.success
+			} else if st.TunStarting || vm.tunBusy {
+				tunText = "TUN 启动中…"
+				tunFg, tunBg, tunBorder = p.warning, p.warningSoft, p.warning
 			}
-			stopBtn.Children(func() {
-				if vm.togglingProxy {
+			tunBtn := ui.ButtonBase(c.Key("cap-tun-btn")).Height(smartisanControlHeight).Padding(0, 10).
+				AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer).Label("全机抓包 TUN 开关").Tooltip(tunTip)
+			if p.smartisan {
+				if st.TunActive {
+					applySmartisanPressed(tunBtn, p, 7.5, p.success.Alpha(0.5), tunBtn.Hovered())
+				} else if st.TunStarting || vm.tunBusy {
+					applySmartisanPressed(tunBtn, p, 7.5, p.warning.Alpha(0.5), false)
+				} else {
+					applySmartisanButton(tunBtn, p, 7.5, tunBtn.Hovered())
+				}
+			} else {
+				tunBtn.Radius(7.5).Background(tunBg).Border(1, tunBorder)
+				if tunBtn.Hovered() && !st.TunActive {
+					tunBtn.Background(p.cardHover)
+				}
+			}
+			tunBtn.Children(func() {
+				if st.TunStarting || vm.tunBusy {
 					ui.Spinner(c).Size(11, 11)
 				} else {
-					ui.Box(c).Size(7, 7).Radius(1.5).Background(p.danger)
+					ui.Icon(c, svgGlobe).Size(12.5, 12.5).TextColor(tunFg)
 				}
-				ui.Text(c, "停止抓包").FontSize(11.5).Bold().TextColor(p.danger).NoWrap()
+				ui.Text(c, tunText).FontSize(11.5).Bold().TextColor(tunFg).NoWrap()
+				if p.smartisan && st.TunActive {
+					renderStatusLed(c, p.success, 5, true)
+				}
 			})
-			if !vm.togglingProxy && stopBtn.Clicked() {
-				vm.togglingProxy = true
-				vm.toggleCaptureProxy(false)
+			if tunBtn.Clicked() {
+				vm.tunModalOpen = true
+				vm.tunModalErr = ""
 			}
-		}
 
-		// 清空记录
-		clearBtn := ui.Row(c.Key("cap-clear")).Padding(5, 9).Radius(7.5).
-			Background(p.cardElevated).Border(1, p.border).AlignItems(ui.Center).Gap(4.5).
-			Cursor(ui.CursorPointer).Label("清空").Tooltip("清空内存中的所有抓包记录")
-		if clearBtn.Hovered() {
-			clearBtn.Background(p.cardHover)
-		}
-		clearBtn.Children(func() {
-			ui.Icon(c, svgTrash).Size(12, 12).TextColor(p.textSecondary)
-			ui.Text(c, "清空").FontSize(11.5).TextColor(p.textSecondary).NoWrap()
-		})
-		if clearBtn.Clicked() && vm.app != nil && vm.app.eng != nil {
-			vm.app.eng.ClearCapture()
-			vm.entries = nil
-			vm.selectedID = 0
-			vm.status = vm.app.eng.CaptureStatus()
-		}
-
-		// 捕获范围（代理流量 vs 全机流量 TUN）入口按钮
-		tunText := "抓全部流量 (TUN)"
-		tunTip := "当前仅捕获走本地代理端口的流量；点击开启 TUN 模式以捕获全部应用流量"
-		tunFg, tunBg, tunBorder := p.textSecondary, p.cardElevated, p.border
-		if st.TunActive {
-			if st.TunDevice != "" {
-				tunText = "全部流量 · " + st.TunDevice
+			// HTTPS 白名单解密与证书设置入口按钮
+			certText := "HTTPS 解密与证书"
+			certFg, certBg, certBorder := p.textSecondary, p.cardElevated, p.border
+			certActive := false
+			if st.MITMEnabled {
+				certActive = true
+				if st.Cert.Trusted {
+					certText = fmt.Sprintf("HTTPS 解密 · %d 域名", len(st.MITMHosts))
+					certFg, certBg, certBorder = p.success, p.successSoft, p.success
+				} else {
+					certText = "CA 未信任（点击安装）"
+					certFg, certBg, certBorder = p.warning, p.warningSoft, p.warning
+				}
+			} else if st.Cert.Trusted {
+				certText = "HTTPS 解密：关（CA 已就绪）"
+			}
+			certBtn := ui.ButtonBase(c.Key("cap-cert-btn")).Height(smartisanControlHeight).Padding(0, 10).
+				AlignItems(ui.Center).Gap(5).Cursor(ui.CursorPointer).Label("HTTPS 解密与证书设置").Tooltip("管理自签名根证书与白名单 HTTPS 解密域名")
+			if p.smartisan {
+				if certActive {
+					applySmartisanPressed(certBtn, p, 7.5, certBorder.Alpha(0.5), certBtn.Hovered())
+				} else {
+					applySmartisanButton(certBtn, p, 7.5, certBtn.Hovered())
+				}
 			} else {
-				tunText = "全部流量 (TUN)"
+				certBtn.Radius(7.5).Background(certBg).Border(1, certBorder)
+				if certBtn.Hovered() && !st.MITMEnabled {
+					certBtn.Background(p.cardHover)
+				}
 			}
-			tunTip = "TUN 模式已开启，正在接管全机流量；点击查看或关闭"
-			tunFg, tunBg, tunBorder = p.success, p.successSoft, p.success
-		} else if st.TunStarting || vm.tunBusy {
-			tunText = "TUN 启动中…"
-			tunFg, tunBg, tunBorder = p.warning, p.warningSoft, p.warning
-		}
-		tunBtn := ui.Row(c.Key("cap-tun-btn")).Padding(5, 10).Radius(7.5).
-			Background(tunBg).Border(1, tunBorder).AlignItems(ui.Center).Gap(5).
-			Cursor(ui.CursorPointer).Label("全机抓包 TUN 开关").Tooltip(tunTip)
-		if tunBtn.Hovered() && !st.TunActive {
-			tunBtn.Background(p.cardHover)
-		}
-		tunBtn.Children(func() {
-			if st.TunStarting || vm.tunBusy {
-				ui.Spinner(c).Size(11, 11)
-			} else {
-				ui.Icon(c, svgGlobe).Size(12.5, 12.5).TextColor(tunFg)
+			certBtn.Children(func() {
+				ui.Icon(c, svgShield).Size(12.5, 12.5).TextColor(certFg)
+				ui.Text(c, certText).FontSize(11.5).Bold().TextColor(certFg).NoWrap()
+				if p.smartisan && certActive {
+					renderStatusLed(c, certFg, 5, true)
+				}
+			})
+			if certBtn.Clicked() {
+				vm.certModalOpen = true
+				vm.certActionErr = ""
+				if vm.app != nil && vm.app.eng != nil {
+					go func() {
+						st := vm.app.eng.CaptureStatus()
+						cert := vm.app.eng.RefreshMITMCertStatus()
+						st.Cert = cert
+						vm.app.updateCaptureWindow(func() { vm.status = st })
+					}()
+				}
 			}
-			ui.Text(c, tunText).FontSize(11.5).Bold().TextColor(tunFg).NoWrap()
 		})
-		if tunBtn.Clicked() {
-			vm.tunModalOpen = true
-			vm.tunModalErr = ""
+		if p.smartisan {
+			ui.Box(c).Height(1).Background(p.sm.chromeDivider)
+		} else {
+			ui.Box(c).Height(1).Background(p.border)
 		}
-
-		// HTTPS 白名单解密与证书设置入口按钮
-		certText := "HTTPS 解密与证书"
-		certFg, certBg, certBorder := p.textSecondary, p.cardElevated, p.border
-		if st.MITMEnabled {
-			if st.Cert.Trusted {
-				certText = fmt.Sprintf("HTTPS 解密 · %d 域名", len(st.MITMHosts))
-				certFg, certBg, certBorder = p.success, p.successSoft, p.success
-			} else {
-				certText = "CA 未信任（点击安装）"
-				certFg, certBg, certBorder = p.warning, p.warningSoft, p.warning
-			}
-		} else if st.Cert.Trusted {
-			certText = "HTTPS 解密：关（CA 已就绪）"
-		}
-		certBtn := ui.Row(c.Key("cap-cert-btn")).Padding(5, 10).Radius(7.5).
-			Background(certBg).Border(1, certBorder).AlignItems(ui.Center).Gap(5).
-			Cursor(ui.CursorPointer).Label("HTTPS 解密与证书设置").Tooltip("管理自签名根证书与白名单 HTTPS 解密域名")
-		if certBtn.Hovered() && !st.MITMEnabled {
-			certBtn.Background(p.cardHover)
-		}
-		certBtn.Children(func() {
-			ui.Icon(c, svgShield).Size(12.5, 12.5).TextColor(certFg)
-			ui.Text(c, certText).FontSize(11.5).Bold().TextColor(certFg).NoWrap()
-		})
-		if certBtn.Clicked() {
-			vm.certModalOpen = true
-			vm.certActionErr = ""
-			if vm.app != nil && vm.app.eng != nil {
-				go func() {
-					st := vm.app.eng.CaptureStatus()
-					cert := vm.app.eng.RefreshMITMCertStatus()
-					st.Cert = cert
-					vm.app.updateCaptureWindow(func() { vm.status = st })
-				}()
-			}
-		}
-		})
-		ui.Box(c).Height(1).Background(p.border)
 	})
 }
 
@@ -362,8 +453,8 @@ func (vm *captureViewModel) toggleCaptureProxy(enable bool) {
 
 func (vm *captureViewModel) renderFilterBar(c *ui.Context, p palette) {
 	ui.Row(c).Padding(8, 12, 0, 12).AlignItems(ui.Center).Gap(8).Children(func() {
-		ui.SearchField(c.Key("cap-search"), &vm.searchQuery).Grow(1).
-			Placeholder("筛选域名、URL、进程、状态码、方法或 DNS 记录…")
+		applySmartisanInput(ui.SearchField(c.Key("cap-search"), &vm.searchQuery).Grow(1).
+			Placeholder("筛选域名、URL、进程、状态码、方法或 DNS 记录…"), p)
 		renderSegmented(c.Key("cap-proto-seg"), p, &vm.protoFilter, "全部", "HTTP(S)", "TCP", "UDP")
 	})
 }
@@ -435,17 +526,16 @@ func (vm *captureViewModel) renderEntryListPane(c *ui.Context, p palette) {
 		}
 	}
 
-	ui.Column(c).WidthPercent(36).MinWidth(320).Gap(6).Radius(12).
-		Background(p.card).Border(1, p.border).Padding(10).Children(func() {
+	applySmartisanCard(ui.Column(c).WidthPercent(36).MinWidth(320).Gap(6).Padding(10), p, 12).Children(func() {
 		// 顶部列表计数摘要
 		ui.Row(c).AlignItems(ui.Center).Padding(0, 2).Children(func() {
 			summary := fmt.Sprintf("共 %d 条 · HTTP(S) %d · UDP %d", len(vm.entries), httpCnt, udpCnt)
 			if len(filtered) != len(vm.entries) {
 				summary = fmt.Sprintf("匹配 %d / %d 条", len(filtered), len(vm.entries))
 			}
-			ui.Text(c, summary).FontSize(11).TextColor(p.textMuted).NoWrap()
+			ui.Text(c, summary).FontSize(11).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 			ui.Spacer(c)
-			ui.Text(c, fmt.Sprintf("仅存内存 · 最多 %d 条", capture.DefaultMaxEntries)).FontSize(10).TextColor(p.textMuted).NoWrap()
+			ui.Text(c, fmt.Sprintf("仅存内存 · 最多 %d 条", capture.DefaultMaxEntries)).FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 		})
 
 		if len(filtered) == 0 {
@@ -465,21 +555,34 @@ func (vm *captureViewModel) renderEntryListPane(c *ui.Context, p palette) {
 
 func (vm *captureViewModel) renderEmptyEntryList(c *ui.Context, p palette) {
 	ui.Column(c).Grow(1).Center().Padding(24, 18).Gap(10).Children(func() {
-		ui.Box(c).Size(40, 40).Radius(11).Background(p.accentSoft).Center().Children(func() {
-			ui.Icon(c, svgActivity).Size(20, 20).TextColor(p.accent)
-		})
+		iconBox := ui.Box(c).Size(42, 42).Radius(99).Center()
+		if p.smartisan {
+			iconBox.LinearGradient(ui.LinearGradient{From: p.sm.badgeOffFrom, To: p.sm.badgeOffTo, Angle: 180}).
+				Border(1, p.sm.badgeOffBorder).InsetShadow(0, 1.5, 3, 0, p.sm.wellInsetShadow)
+			iconBox.Children(func() {
+				ui.Icon(c, svgActivity).Size(20, 20).TextColor(p.accent)
+			})
+		} else {
+			iconBox.Radius(11).Background(p.accentSoft).Children(func() {
+				ui.Icon(c, svgActivity).Size(20, 20).TextColor(p.accent)
+			})
+		}
 		if !vm.status.Enabled && len(vm.entries) == 0 {
 			ui.Text(c, "抓包分析尚未开启").FontSize(13.5).Bold().TextColor(p.text)
 			ui.Text(c, "开启后将自动透明接管本地代理端口：明文 HTTP 与 UDP（DNS / QUIC / STUN）可直接采集详情；HTTPS 默认加密透传，将域名加入白名单并信任本机根证书后即可展开 Query、Header 与 Body。").
 				FontSize(11.5).TextColor(p.textMuted).Wrap()
 			ui.Row(c).Gap(8).Children(func() {
-				if ui.Button(c.Key("cap-empty-start"), "立即开启抓包").Padding(6, 14).Radius(8).
-					Background(p.accent).TextColor(ui.Hex("#ffffff")).Cursor(ui.CursorPointer).Clicked() {
+				startBtn := ui.ButtonBase(c.Key("cap-empty-start")).Height(smartisanControlHeight).Padding(0, 14).
+					AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("立即开启抓包")
+				applySmartisanPrimaryButton(startBtn, p, p.accent, 7.5, startBtn.Hovered())
+				startBtn.Children(func() {
+					ui.Text(c, "立即开启抓包").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if startBtn.Clicked() {
 					vm.togglingProxy = true
 					vm.toggleCaptureProxy(true)
 				}
-				if ui.Button(c.Key("cap-empty-cert"), "配置 HTTPS 证书与白名单").Padding(6, 12).Radius(8).
-					Cursor(ui.CursorPointer).Clicked() {
+				if renderSmartisanTactileButton(c, p, "cap-empty-cert", "配置 HTTPS 证书与白名单", "", false).Clicked() {
 					vm.certModalOpen = true
 				}
 			})
@@ -495,31 +598,44 @@ func (vm *captureViewModel) renderEmptyEntryList(c *ui.Context, p palette) {
 
 func (vm *captureViewModel) renderEntryRow(c *ui.Context, p palette, e capture.Entry) {
 	selected := e.ID == vm.selectedID
-	bg := p.cardElevated
-	bdr := p.border
-	if selected {
-		bg = p.cardSelected
-		bdr = p.borderStrong
-	}
 
 	rowLabel := strings.TrimSpace(e.Method + " " + e.TargetAddr() + " " + e.DisplaySummary())
 	row := ui.Column(c.Key(fmt.Sprintf("cap-row-%d", e.ID))).
-		Padding(7, 9).Gap(3.5).Radius(8.5).Background(bg).Border(1, bdr).Cursor(ui.CursorPointer).
-		Label(rowLabel)
-	if !selected && row.Hovered() {
-		row.Background(p.cardHover)
+		Padding(7, 10).Gap(3.5).Cursor(ui.CursorPointer).Label(rowLabel)
+	if p.smartisan {
+		if selected {
+			applySmartisanPressed(row, p, 8.5, p.borderStrong, row.Hovered())
+			row.Background(p.cardSelected)
+		} else {
+			applySmartisanButton(row, p, 8.5, row.Hovered())
+		}
+	} else {
+		bg := p.cardElevated
+		bdr := p.border
+		if selected {
+			bg = p.cardSelected
+			bdr = p.borderStrong
+		}
+		row.Radius(8.5).Background(bg).Border(1, bdr)
+		if !selected && row.Hovered() {
+			row.Background(p.cardHover)
+		}
 	}
 	row.Children(func() {
+		if p.smartisan && selected {
+			ui.Box(c).Absolute().Left(2.5).Top(7).Bottom(7).Width(2.5).Radius(99).
+				Background(p.accent).Shadow(0, 0, 4, 0.3, p.accent.Alpha(0.65))
+		}
 		// 第一行：协议/方法徽标 + 状态码 + Host + 时间
 		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			badgeText, badgeFg, badgeBg := captureBadgeStyle(e, p)
-			renderMiniTag(c, badgeText, badgeFg, badgeBg)
+			renderMiniTag(c, p, badgeText, badgeFg, badgeBg)
 
 			if e.StatusCode > 0 {
 				scFg, scBg := statusCodeStyle(e.StatusCode, p)
-				renderMiniTag(c, strconv.Itoa(e.StatusCode), scFg, scBg)
+				renderMiniTag(c, p, strconv.Itoa(e.StatusCode), scFg, scBg)
 			} else if e.Error != "" {
-				renderMiniTag(c, "ERR", p.danger, p.dangerSoft)
+				renderMiniTag(c, p, "ERR", p.danger, p.dangerSoft)
 			}
 
 			hostText := e.Host
@@ -527,7 +643,7 @@ func (vm *captureViewModel) renderEntryRow(c *ui.Context, p palette, e capture.E
 				hostText = e.TargetAddr()
 			}
 			ui.Text(c, hostText).Grow(1).MinWidth(0).FontSize(12).Bold().TextColor(p.text).Ellipsis("…")
-			ui.Text(c, e.StartedAt.Format("15:04:05")).FontSize(9.5).TextColor(p.textMuted).NoWrap()
+			ui.Text(c, e.StartedAt.Format("15:04:05")).FontSize(9.5).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 		})
 
 		// 第二行：Path / DNS / QUIC 摘要
@@ -539,31 +655,31 @@ func (vm *captureViewModel) renderEntryRow(c *ui.Context, p palette, e capture.E
 		// 第三行：进程 + 加解密标志 + 耗时 + 大小/包数
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			if e.ProcessName != "" {
-				renderMiniTag(c, compactProcessLabel(e.ProcessName, 18), p.textSecondary, p.pillBg)
+				renderMiniTag(c, p, compactProcessLabel(e.ProcessName, 18), p.textSecondary, p.pillBg)
 			}
 			if e.Kind == capture.KindHTTPS {
 				switch {
 				case e.MITMDecrypted:
-					renderMiniTag(c, "已解密", p.success, p.successSoft)
+					renderMiniTag(c, p, "已解密", p.success, p.successSoft)
 				case isConnectFailedBeforeTLS(e):
-					renderMiniTag(c, "连接失败", p.danger, p.dangerSoft)
+					renderMiniTag(c, p, "连接失败", p.danger, p.dangerSoft)
 				default:
-					renderMiniTag(c, "TLS 透传", p.textMuted, p.pillBg)
+					renderMiniTag(c, p, "TLS 透传", p.textMuted, p.pillBg)
 				}
 			}
 			ui.Spacer(c)
 			if e.Kind == capture.KindUDP {
 				ui.Text(c, fmt.Sprintf("↑%d ↓%d 包 · %s", e.PacketsSent, e.PacketsRecv, FormatBytes(e.BytesSent+e.BytesRecv))).
-					FontSize(10).TextColor(p.textMuted).NoWrap()
+					FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 			} else {
 				if e.DurationMs > 0 {
-					ui.Text(c, fmt.Sprintf("%d ms", e.DurationMs)).FontSize(10).TextColor(p.textMuted).NoWrap()
+					ui.Text(c, fmt.Sprintf("%d ms", e.DurationMs)).FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 				}
 				totalBytes := e.BytesRecv
 				if totalBytes == 0 {
 					totalBytes = e.BytesSent
 				}
-				ui.Text(c, FormatBytes(totalBytes)).FontSize(10).TextColor(p.textMuted).NoWrap()
+				ui.Text(c, FormatBytes(totalBytes)).FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 			}
 		})
 	})
@@ -587,8 +703,7 @@ func (vm *captureViewModel) findSelectedEntry() (capture.Entry, bool) {
 }
 
 func (vm *captureViewModel) renderDetailPane(c *ui.Context, p palette) {
-	ui.Column(c).Grow(1).MinWidth(380).Gap(8).Radius(12).
-		Background(p.card).Border(1, p.border).Padding(12).Children(func() {
+	applySmartisanCard(ui.Column(c).Grow(1).MinWidth(380).Gap(8).Padding(12), p, 12).Children(func() {
 		entry, ok := vm.findSelectedEntry()
 		if !ok {
 			ui.Column(c).Grow(1).Center().Gap(6).Children(func() {
@@ -629,10 +744,10 @@ func (vm *captureViewModel) renderDetailHeader(c *ui.Context, p palette, e captu
 	ui.Column(c).Gap(6).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			badgeText, badgeFg, badgeBg := captureBadgeStyle(e, p)
-			renderMiniTag(c, badgeText, badgeFg, badgeBg)
+			renderMiniTag(c, p, badgeText, badgeFg, badgeBg)
 			if e.StatusCode > 0 {
 				scFg, scBg := statusCodeStyle(e.StatusCode, p)
-				renderMiniTag(c, fmt.Sprintf("%d %s", e.StatusCode, strings.TrimSpace(strings.TrimPrefix(e.StatusText, strconv.Itoa(e.StatusCode)))), scFg, scBg)
+				renderMiniTag(c, p, fmt.Sprintf("%d %s", e.StatusCode, strings.TrimSpace(strings.TrimPrefix(e.StatusText, strconv.Itoa(e.StatusCode)))), scFg, scBg)
 			}
 			title := e.URL
 			if title == "" {
@@ -641,18 +756,16 @@ func (vm *captureViewModel) renderDetailHeader(c *ui.Context, p palette, e captu
 			ui.Text(c, title).Grow(1).MinWidth(0).FontSize(12.5).Bold().TextColor(p.text).Ellipsis("…").Tooltip(title)
 		})
 
-		// 就地快捷操作栏
+		// 就地快捷操作栏（拟物微凸等高 24px 物理键帽）
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			if e.URL != "" {
-				if ui.Button(c.Key("det-copy-url"), "复制 URL").Padding(3, 8).Radius(6).
-					Cursor(ui.CursorPointer).Clicked() {
+				if renderCompactActionBtn(c, p, "det-copy-url", "复制 URL", "复制完整请求地址", p.textSecondary, false) {
 					if vm.app != nil {
 						mygo.Clipboard.WriteText(e.URL)
 					}
 					vm.showToast("已复制 URL")
 				}
-				if ui.Button(c.Key("det-copy-curl"), "复制 cURL").Padding(3, 8).Radius(6).
-					Cursor(ui.CursorPointer).Clicked() {
+				if renderCompactActionBtn(c, p, "det-copy-curl", "复制 cURL", "复制可复现 cURL 命令", p.textSecondary, false) {
 					if curlCmd := capture.BuildCURL(e); curlCmd != "" {
 						if vm.app != nil {
 							mygo.Clipboard.WriteText(curlCmd)
@@ -663,23 +776,22 @@ func (vm *captureViewModel) renderDetailHeader(c *ui.Context, p palette, e captu
 			}
 
 			if e.Host != "" {
-				if ui.Button(c.Key("det-add-direct"), "加直连").Padding(3, 8).Radius(6).
-					TextColor(p.success).Cursor(ui.CursorPointer).Tooltip("为该域名添加直连分流规则").Clicked() {
+				if renderCompactActionBtn(c, p, "det-add-direct", "加直连", "为该域名添加直连分流规则", p.success, false) {
 					vm.quickAddRule(e.Host, 0)
 				}
-				if ui.Button(c.Key("det-add-proxy"), "加代理").Padding(3, 8).Radius(6).
-					TextColor(p.accent).Cursor(ui.CursorPointer).Tooltip("为该域名添加代理分流规则").Clicked() {
+				if renderCompactActionBtn(c, p, "det-add-proxy", "加代理", "为该域名添加代理分流规则", p.accent, false) {
 					vm.quickAddRule(e.Host, 2)
 				}
 
 				if e.Kind == capture.KindHTTPS {
 					inWL := capture.MatchMITMHost(e.Host, vm.status.MITMHosts)
 					wlLabel := "加入解密白名单"
+					wlFg := p.accent
 					if inWL {
 						wlLabel = "移出解密白名单"
+						wlFg = p.warning
 					}
-					if ui.Button(c.Key("det-mitm-wl"), wlLabel).Padding(3, 8).Radius(6).
-						Cursor(ui.CursorPointer).Clicked() {
+					if renderCompactActionBtn(c, p, "det-mitm-wl", wlLabel, "", wlFg, false) {
 						host := e.Host
 						if inWL {
 							vm.runAsync(func() error {
@@ -693,7 +805,7 @@ func (vm *captureViewModel) renderDetailHeader(c *ui.Context, p palette, e captu
 				}
 			}
 		})
-		ui.Box(c).Height(1).Background(p.border)
+		renderSmartisanDivider(c, p)
 	})
 }
 
@@ -742,7 +854,9 @@ func (vm *captureViewModel) quickAddRule(host string, action int) {
 
 func (vm *captureViewModel) renderHTTPDetail(c *ui.Context, p palette, e capture.Entry) {
 	qLabel := fmt.Sprintf("Query (%d)", len(e.QueryParams))
-	renderSegmented(c.Key("cap-detail-tabs"), p, &vm.detailTab, "概览", qLabel, "请求", "响应")
+	ui.Row(c).AlignItems(ui.Center).Children(func() {
+		renderSegmented(c.Key("cap-detail-tabs"), p, &vm.detailTab, "概览", qLabel, "请求", "响应")
+	})
 
 	ui.Scroll(c.Key("cap-detail-scroll")).Grow(1).MinHeight(0).Margin(0, -6, 0, 0).Children(func() {
 		ui.Column(c).Gap(10).Padding(2, 6, 6, 0).Children(func() {
@@ -815,13 +929,17 @@ func (vm *captureViewModel) renderOpaqueTLSDetail(c *ui.Context, p palette, e ca
 						FontSize(11).TextColor(p.textSecondary).Wrap()
 					ui.Row(c).Gap(8).Children(func() {
 						if e.Host != "" && !capture.MatchMITMHost(e.Host, vm.status.MITMHosts) {
-							if ui.Button(c.Key("opaque-add-wl"), "将 "+e.Host+" 加入白名单").Padding(4, 10).Radius(7).
-								Background(p.accent).TextColor(ui.Hex("#ffffff")).Cursor(ui.CursorPointer).Clicked() {
+							addBtn := ui.ButtonBase(c.Key("opaque-add-wl")).Height(smartisanControlHeight).Padding(0, 12).
+								AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("将 " + e.Host + " 加入白名单")
+							applySmartisanPrimaryButton(addBtn, p, p.accent, 7.5, addBtn.Hovered())
+							addBtn.Children(func() {
+								ui.Text(c, "将 "+e.Host+" 加入白名单").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+							})
+							if addBtn.Clicked() {
 								vm.addHostToMITMWhitelist(e.Host)
 							}
 						}
-						if ui.Button(c.Key("opaque-open-cert"), "打开证书与白名单设置").Padding(4, 10).Radius(7).
-							Cursor(ui.CursorPointer).Clicked() {
+						if renderSmartisanTactileButton(c, p, "opaque-open-cert", "打开证书与白名单设置", "", false).Clicked() {
 							vm.certModalOpen = true
 						}
 					})
@@ -868,18 +986,17 @@ func (vm *captureViewModel) renderUDPDetail(c *ui.Context, p palette, e capture.
 			}
 
 			if len(e.DNSRecords) > 0 {
-				ui.Column(c).Padding(10).Gap(6).Radius(10).Background(p.cardElevated).Border(1, p.border).Children(func() {
+				applySmartisanWell(ui.Column(c).Padding(10).Gap(6), p, 10).Children(func() {
 					ui.Text(c, fmt.Sprintf("DNS 解析记录 (%d)", len(e.DNSRecords))).FontSize(11.5).Bold().TextColor(p.textMuted)
 					for i, rec := range e.DNSRecords {
-						ui.Column(c.Key(fmt.Sprintf("dns-%d", i))).Padding(6, 8).Gap(2).Radius(7).
-							Background(p.card).Border(1, p.border).Children(func() {
+						applySmartisanCard(ui.Column(c.Key(fmt.Sprintf("dns-%d", i))).Padding(6, 8).Gap(2), p, 7).Children(func() {
 							ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 								dirLabel, fg, bg := "查询", p.accent, p.accentSoft
 								if rec.Direction == "answer" {
 									dirLabel, fg, bg = "响应", p.success, p.successSoft
 								}
-								renderMiniTag(c, dirLabel, fg, bg)
-								renderMiniTag(c, rec.QType, p.textSecondary, p.pillBg)
+								renderMiniTag(c, p, dirLabel, fg, bg)
+								renderMiniTag(c, p, rec.QType, p.textSecondary, p.pillBg)
 								ui.Text(c, rec.Name).Grow(1).FontSize(11.5).Bold().TextColor(p.text).Ellipsis("…")
 								if rec.RCode != "" {
 									ui.Text(c, rec.RCode).FontSize(10).TextColor(p.textMuted).NoWrap()
@@ -895,14 +1012,13 @@ func (vm *captureViewModel) renderUDPDetail(c *ui.Context, p palette, e capture.
 			}
 
 			if len(e.UDPSamples) > 0 {
-				ui.Column(c).Padding(10).Gap(6).Radius(10).Background(p.cardElevated).Border(1, p.border).Children(func() {
+				applySmartisanWell(ui.Column(c).Padding(10).Gap(6), p, 10).Children(func() {
 					ui.Text(c, fmt.Sprintf("最近 UDP 数据报样本 (%d，点击展开 Hex 预览)", len(e.UDPSamples))).
 						FontSize(11.5).Bold().TextColor(p.textMuted)
 					for i := len(e.UDPSamples) - 1; i >= 0; i-- {
 						s := e.UDPSamples[i]
 						expanded := vm.udpExpanded[i]
-						card := ui.Column(c.Key(fmt.Sprintf("udp-s-%d", i))).Padding(6, 8).Gap(4).Radius(7).
-							Background(p.card).Border(1, p.border)
+						card := applySmartisanCard(ui.Column(c.Key(fmt.Sprintf("udp-s-%d", i))).Padding(6, 8).Gap(4), p, 7)
 						card.Children(func() {
 							hdr := ui.Row(c.Key("hdr")).AlignItems(ui.Center).Gap(6).Cursor(ui.CursorPointer).
 								Label(nonEmpty(s.Summary, fmt.Sprintf("UDP 样本 %d B", s.Size)))
@@ -911,17 +1027,17 @@ func (vm *captureViewModel) renderUDPDetail(c *ui.Context, p palette, e capture.
 								if s.Direction == "in" {
 									dir, fg, bg = "↓ 收", p.success, p.successSoft
 								}
-								renderMiniTag(c, dir, fg, bg)
+								renderMiniTag(c, p, dir, fg, bg)
 								ui.Text(c, nonEmpty(s.Summary, fmt.Sprintf("%d B", s.Size))).
 									Grow(1).FontSize(11).TextColor(p.text).Ellipsis("…")
 								ui.Text(c, fmt.Sprintf("%d B · %s", s.Size, s.Timestamp.Format("15:04:05.000"))).
-									FontSize(10).TextColor(p.textMuted).NoWrap()
+									FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 							})
 							if hdr.Clicked() {
 								vm.udpExpanded[i] = !expanded
 							}
 							if expanded && len(s.Preview) > 0 {
-								ui.Box(c).Padding(7, 8).Radius(6).Background(p.canvas).Border(1, p.border).Children(func() {
+								applySmartisanWell(ui.Box(c).Padding(7, 8), p, 6).Children(func() {
 									ui.Text(c, capture.FormatHexPreview(s.Preview)).Font("monospace").FontSize(10.5).TextColor(p.textSecondary).Wrap()
 								})
 							}
@@ -939,7 +1055,17 @@ func (vm *captureViewModel) renderKVSection(c *ui.Context, p palette, title stri
 
 func (vm *captureViewModel) renderCollapsibleKVSection(c *ui.Context, p palette, key, title string, items []capture.KV, emptyText string, collapsed *bool) {
 	isCollapsed := collapsed != nil && *collapsed
-	ui.Column(c.Key("kvsec-"+key)).Padding(9, 10).Gap(4).Radius(10).Background(p.cardElevated).Border(1, p.border).Children(func() {
+	sec := ui.Column(c.Key("kvsec-"+key)).Padding(10, 12).Gap(5)
+	if p.smartisan {
+		bg := ui.Hex("#f8f7f3")
+		if p.sm.dark {
+			bg = ui.Hex("#1a1c20")
+		}
+		sec.Radius(10).Background(bg).Border(1, p.border).InsetShadow(0, 1, 2.5, 0, p.sm.wellInsetShadow)
+	} else {
+		sec.Radius(10).Background(p.cardElevated).Border(1, p.border)
+	}
+	sec.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, title).FontSize(11.5).Bold().TextColor(p.textMuted)
 			ui.Spacer(c)
@@ -948,15 +1074,7 @@ func (vm *captureViewModel) renderCollapsibleKVSection(c *ui.Context, p palette,
 				if isCollapsed {
 					toggleLabel = "展开"
 				}
-				toggleBtn := ui.Row(c.Key("toggle")).Padding(1.5, 7).Radius(5).
-					Background(p.pillBg).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(toggleLabel + title)
-				if toggleBtn.Hovered() {
-					toggleBtn.Background(p.cardHover)
-				}
-				toggleBtn.Children(func() {
-					ui.Text(c, toggleLabel).FontSize(10.5).TextColor(p.textSecondary).NoWrap()
-				})
-				if toggleBtn.Clicked() {
+				if renderCompactActionBtn(c, p, "toggle", toggleLabel, toggleLabel+title, p.textSecondary, false) {
 					*collapsed = !isCollapsed
 				}
 			}
@@ -976,7 +1094,7 @@ func (vm *captureViewModel) renderCollapsibleKVSection(c *ui.Context, p palette,
 			}
 			row.Children(func() {
 				ui.Text(c, kv.Key).Width(170).FontSize(11).Bold().TextColor(p.textSecondary).Wrap()
-				ui.Text(c, kv.Value).Grow(1).MinWidth(0).FontSize(11).TextColor(p.text).Wrap()
+				ui.Text(c, kv.Value).Grow(1).MinWidth(0).FontSize(11).FontFeatures("tnum").TextColor(p.text).Wrap()
 			})
 			if row.Clicked() {
 				if vm.app != nil {
@@ -991,21 +1109,30 @@ func (vm *captureViewModel) renderCollapsibleKVSection(c *ui.Context, p palette,
 func (vm *captureViewModel) renderBodySection(c *ui.Context, p palette, key, title string, body []byte, totalSize int64, truncated bool, contentType string) {
 	formatted, kindLabel := capture.FormatBodyForView(body, contentType)
 
-	ui.Column(c.Key(key)).Padding(10).Gap(6).Radius(10).Background(p.cardElevated).Border(1, p.border).Children(func() {
+	sec := ui.Column(c.Key(key)).Padding(10, 12).Gap(6)
+	if p.smartisan {
+		bg := ui.Hex("#f8f7f3")
+		if p.sm.dark {
+			bg = ui.Hex("#1a1c20")
+		}
+		sec.Radius(10).Background(bg).Border(1, p.border).InsetShadow(0, 1, 2.5, 0, p.sm.wellInsetShadow)
+	} else {
+		sec.Radius(10).Background(p.cardElevated).Border(1, p.border)
+	}
+	sec.Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Text(c, title).FontSize(11.5).Bold().TextColor(p.textMuted)
-			renderMiniTag(c, kindLabel, p.accent, p.accentSoft)
+			renderMiniTag(c, p, kindLabel, p.accent, p.accentSoft)
 			if totalSize > 0 {
 				sizeNote := FormatBytes(totalSize)
 				if truncated {
 					sizeNote += "（已截断预览）"
 				}
-				ui.Text(c, sizeNote).FontSize(10.5).TextColor(p.textMuted)
+				ui.Text(c, sizeNote).FontSize(10.5).FontFeatures("tnum").TextColor(p.textMuted)
 			}
 			ui.Spacer(c)
 			if formatted != "" {
-				if ui.Button(c.Key(key+"-copy"), "复制 Body").Padding(2.5, 8).Radius(6).
-					Cursor(ui.CursorPointer).Clicked() {
+				if renderMiniIconBtn(c, p, key+"-copy", "复制 Body", "复制 "+title, svgCopy, 24, 12.5, false, false) {
 					if vm.app != nil {
 						mygo.Clipboard.WriteText(formatted)
 					}
@@ -1020,9 +1147,15 @@ func (vm *captureViewModel) renderBodySection(c *ui.Context, p palette, key, tit
 		// 避免超长单段文本拖慢布局，界面预览上限 64 KiB（复制按钮仍可复制全部已捕获内容）
 		display := formatted
 		if len(display) > 64*1024 {
-			display = display[:64*1024] + "\n\n...（界面预览已截断，可点击右上角“复制 Body”查看完整内容）"
+			display = display[:64*1024] + "\n\n...（界面预览已截断，可点击右上角复制按钮查看完整内容）"
 		}
-		ui.Box(c).Padding(8, 10).Radius(8).Background(p.canvas).Border(1, p.border).Children(func() {
+		codeBox := ui.Box(c).Padding(8, 10).Radius(8).Border(1, p.border)
+		if p.smartisan {
+			codeBox.Background(p.card).InsetShadow(0, 1, 2.5, 0, p.sm.wellInsetShadow)
+		} else {
+			codeBox.Background(p.canvas)
+		}
+		codeBox.Children(func() {
 			ui.Text(c, display).Font("monospace").FontSize(11).TextColor(p.text).Wrap()
 		})
 	})
@@ -1045,26 +1178,20 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 
 	ui.DialogBase(c.Key("cap-cert-modal"), &vm.certModalOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha))
-		panel.Width(panelW).Height(panelH).Padding(16).Gap(10).Radius(14).
-			Background(p.card).Border(1, p.borderStrong).
-			Shadow(0, 12, 32, 0, ui.RGBA(0, 0, 0, 0.28))
+		applyStyleModalPanel(panel.Width(panelW).Height(panelH).Padding(16).Gap(10), p, c.Theme().Dark, 14)
 
 		// 标题栏
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			ui.Box(c).Size(26, 26).Radius(7.5).Background(p.accentSoft).Center().Children(func() {
+			iconBox := ui.Box(c).Size(26, 26).Radius(7.5).Background(p.accentSoft).Center()
+			if p.smartisan {
+				applySmartisanButton(iconBox, p, 7.5, false)
+			}
+			iconBox.Children(func() {
 				ui.Icon(c, svgShield).Size(14, 14).TextColor(p.accent)
 			})
 			ui.Text(c, "HTTPS 白名单解密与自签名根证书").FontSize(14.5).Bold().TextColor(p.text)
 			ui.Spacer(c)
-			closeBtn := ui.Box(c.Key("cert-modal-close")).Size(26, 26).Radius(6.5).Center().
-				Cursor(ui.CursorPointer).Label("关闭").Tooltip("关闭")
-			if closeBtn.Hovered() {
-				closeBtn.Background(p.pillBg)
-			}
-			closeBtn.Children(func() {
-				ui.Icon(c, svgClose).Size(13, 13).TextColor(p.textMuted)
-			})
-			if closeBtn.Clicked() {
+			if renderMiniIconBtn(c, p, "cert-modal-close", "关闭", "关闭", svgClose, 26, 13, false, false) {
 				vm.certModalOpen = false
 			}
 		})
@@ -1073,7 +1200,7 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 			ui.Column(c).Gap(12).Padding(2, 6, 6, 0).Children(func() {
 				// 1. 为什么需要安装自签证书 + 安全弹窗提前提醒
 				ui.Column(c).Padding(11, 13).Gap(6).Radius(10).
-					Background(p.warningSoft).Border(1, p.warning).Children(func() {
+					Background(p.warningSoft).Border(1, p.warning.Alpha(0.5)).Children(func() {
 					ui.Text(c, "为什么需要安装自签名根证书（安全须知）").FontSize(12).Bold().TextColor(p.warning)
 					ui.Text(c, "• HTTPS 流量默认端到端加密，代理只能看到访问域名而无法读取 URL Path、Query、Header 和 Body。安装本机自签名根证书后，FlyShadow Bar 才能在本地临时解密并还原请求内容。").
 						FontSize(11).TextColor(p.text).Wrap()
@@ -1095,22 +1222,20 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 
 				// 2. 证书状态与双端一键安装/卸载区
 				cert := vm.status.Cert
-				ui.Column(c).Padding(11, 13).Gap(8).Radius(10).
-					Background(p.cardElevated).Border(1, p.border).Children(func() {
+				applySmartisanWell(ui.Column(c).Padding(11, 13).Gap(8), p, 10).Children(func() {
 					ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
 						ui.Text(c, "本机根证书状态").FontSize(12).Bold().TextColor(p.text)
 						if cert.Trusted {
-							renderPill(c, "已安装并受系统信任", p.success, p.successSoft)
+							renderPill(c, p, "已安装并受系统信任", p.success, p.successSoft)
 						} else if cert.Installed {
-							renderPill(c, "已导入但未信任", p.warning, p.warningSoft)
+							renderPill(c, p, "已导入但未信任", p.warning, p.warningSoft)
 						} else if cert.Generated {
-							renderPill(c, "已生成 · 未安装到系统", p.warning, p.warningSoft)
+							renderPill(c, p, "已生成 · 未安装到系统", p.warning, p.warningSoft)
 						} else {
-							renderPill(c, "尚未生成", p.textMuted, p.pillBg)
+							renderPill(c, p, "尚未生成", p.textMuted, p.pillBg)
 						}
 						ui.Spacer(c)
-						if ui.Button(c.Key("cert-refresh"), "刷新状态").Padding(3, 8).Radius(6).
-							Cursor(ui.CursorPointer).Clicked() {
+						if renderMiniIconBtn(c, p, "cert-refresh", "刷新状态", "刷新本机证书信任状态", svgRefresh, 24, 12.5, false, false) {
 							vm.refreshCertStatusAsync()
 						}
 					})
@@ -1126,7 +1251,7 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 								fp = fp[:32] + "…"
 							}
 							ui.Text(c, fmt.Sprintf("SHA-256 指纹：%s · 有效期至 %s", fp, cert.NotAfter.Local().Format("2006-01-02"))).
-								FontSize(10.5).TextColor(p.textMuted).Wrap()
+								FontSize(10.5).FontFeatures("tnum").TextColor(p.textMuted).Wrap()
 						}
 					}
 
@@ -1139,34 +1264,41 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 						if cert.Trusted {
 							installLabel = "重新安装并信任"
 						}
-						instBtn := ui.Button(c.Key("cert-install"), installLabel).Padding(5, 12).Radius(7).
-							Background(p.accent).TextColor(ui.Hex("#ffffff")).Disabled(vm.certBusy)
-						applyPointerCursor(instBtn, vm.certBusy)
-						if instBtn.Clicked() {
+						instBtn := ui.ButtonBase(c.Key("cert-install")).Height(smartisanControlHeight).Padding(0, 12).
+							AlignItems(ui.Center).Center().Label(installLabel).Disabled(vm.certBusy)
+						if vm.certBusy {
+							applySmartisanPrimaryButton(instBtn, p, p.accent, 7.5, false)
+							instBtn.Opacity(0.55)
+						} else {
+							instBtn.Cursor(ui.CursorPointer)
+							applySmartisanPrimaryButton(instBtn, p, p.accent, 7.5, instBtn.Hovered())
+						}
+						instBtn.Children(func() {
+							ui.Text(c, installLabel).FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+						})
+						if !vm.certBusy && instBtn.Clicked() {
 							vm.installCertAsync()
 						}
 
 						if cert.Installed || cert.Trusted {
-							uninstBtn := ui.Button(c.Key("cert-uninstall"), "一键卸载证书").Padding(5, 11).Radius(7).
-								TextColor(p.danger).Disabled(vm.certBusy)
-							applyPointerCursor(uninstBtn, vm.certBusy)
-							if uninstBtn.Clicked() {
+							uninstBtn := ui.ButtonBase(c.Key("cert-uninstall")).Height(smartisanControlHeight).Padding(0, 11).
+								AlignItems(ui.Center).Center().Label("一键卸载证书").Disabled(vm.certBusy)
+							applySmartisanButton(uninstBtn, p, 7.5, !vm.certBusy && uninstBtn.Hovered())
+							if vm.certBusy {
+								uninstBtn.Opacity(0.55)
+							} else {
+								uninstBtn.Cursor(ui.CursorPointer)
+							}
+							uninstBtn.Children(func() {
+								ui.Text(c, "一键卸载证书").FontSize(11.5).FontWeight(500).TextColor(p.danger).NoWrap()
+							})
+							if !vm.certBusy && uninstBtn.Clicked() {
 								vm.uninstallCertAsync()
 							}
 						}
 
 						if cert.CertPath != "" {
-							openDirBtn := ui.Row(c.Key("cert-open-dir")).Padding(5, 9).Radius(7).
-								Background(p.card).Border(1, p.border).AlignItems(ui.Center).Gap(4).
-								Cursor(ui.CursorPointer).Tooltip("在文件管理器中打开证书目录")
-							if openDirBtn.Hovered() {
-								openDirBtn.Background(p.cardHover)
-							}
-							openDirBtn.Children(func() {
-								ui.Icon(c, svgFolder).Size(12, 12).TextColor(p.textSecondary)
-								ui.Text(c, "打开目录").FontSize(11).TextColor(p.textSecondary).NoWrap()
-							})
-							if openDirBtn.Clicked() {
+							if renderToolbarIconBtn(c, p, "cert-open-dir", "打开目录", "在文件管理器中打开证书目录", svgFolder, false, p.accent, p.accentSoft, p.borderStrong, false) {
 								target := cert.CertPath
 								if !cert.Generated {
 									target = filepath.Dir(cert.CertPath)
@@ -1178,8 +1310,7 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 				})
 
 				// 3. 白名单域名管理区
-				ui.Column(c).Padding(11, 13).Gap(8).Radius(10).
-					Background(p.cardElevated).Border(1, p.border).Children(func() {
+				applySmartisanWell(ui.Column(c).Padding(11, 13).Gap(8), p, 10).Children(func() {
 					mitmOn := vm.status.MITMEnabled
 					renderSettingSwitch(c, p, "cap-mitm-enable", "启用白名单 HTTPS 解密",
 						"仅对下方列出的域名执行本机解密，其余 HTTPS 流量一律透传（修改后对新建连接生效）",
@@ -1194,12 +1325,12 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 						})
 					}
 
-					// 添加域名输入框
+					// 添加域名输入框（统一 28px 高度 + 图标添加键）
 					ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-						ui.TextInput(c.Key("mitm-host-input"), &vm.mitmHostDraft).Grow(1).
-							Placeholder("输入域名或通配符，如 github.com 或 *.openai.com")
-						if ui.Button(c.Key("mitm-host-add"), "添加白名单").Padding(5, 11).Radius(7).
-							Background(p.accent).TextColor(ui.Hex("#ffffff")).Cursor(ui.CursorPointer).Clicked() {
+						inp := applySmartisanInput(ui.TextInput(c.Key("mitm-host-input"), &vm.mitmHostDraft).Grow(1).
+							Placeholder("输入域名或通配符，如 github.com 或 *.openai.com"), p)
+						hasDraft := strings.TrimSpace(vm.mitmHostDraft) != ""
+						if renderToolbarIconBtn(c, p, "mitm-host-add", "添加白名单", "将输入域名加入 HTTPS 解密白名单", svgPlus, hasDraft, p.accent, p.accentSoft, p.borderStrong, false) || inp.Submitted() {
 							draft := strings.TrimSpace(vm.mitmHostDraft)
 							if draft == "" {
 								vm.showToast("请输入要解密的域名")
@@ -1220,19 +1351,10 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 						ui.Column(c).Gap(4).Children(func() {
 							for _, host := range vm.status.MITMHosts {
 								h := host
-								ui.Row(c.Key("wl-"+h)).Padding(5, 9).Radius(7).Background(p.card).Border(1, p.border).
-									AlignItems(ui.Center).Gap(8).Children(func() {
+								applySmartisanCard(ui.Row(c.Key("wl-"+h)).Padding(5, 9).AlignItems(ui.Center).Gap(8), p, 7).Children(func() {
 									ui.Icon(c, svgUnlock).Size(12, 12).TextColor(p.success)
 									ui.Text(c, h).Grow(1).FontSize(11.5).TextColor(p.text)
-									rm := ui.Box(c.Key("rm")).Size(20, 20).Radius(5).Center().
-										Cursor(ui.CursorPointer).Tooltip("移出白名单")
-									if rm.Hovered() {
-										rm.Background(p.dangerSoft)
-									}
-									rm.Children(func() {
-										ui.Icon(c, svgClose).Size(11.5, 11.5).TextColor(p.danger)
-									})
-									if rm.Clicked() {
+									if renderMiniIconBtn(c, p, "rm", "移出白名单", "移出白名单", svgClose, 22, 11.5, false, true) {
 										vm.runAsync(func() error {
 											_, err := vm.app.eng.RemoveMITMHost(h)
 											return err
@@ -1246,8 +1368,7 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 
 				// 4. 自带证书库的 CLI / 开发工具辅助提示（Node.js / Python / Git）
 				if len(cert.EnvSnippets) > 0 {
-					ui.Column(c).Padding(11, 13).Gap(6).Radius(10).
-						Background(p.cardElevated).Border(1, p.border).Children(func() {
+					applySmartisanWell(ui.Column(c).Padding(11, 13).Gap(6), p, 10).Children(func() {
 						ui.Text(c, "Node.js / Python / Git 等命令行工具适配（可选）").FontSize(11.5).Bold().TextColor(p.textMuted)
 						browserHint := "Chrome、Edge、Safari 与系统原生应用在信任根证书后会自动生效；若命令行工具自带独立 CA 证书库，可复制以下配置："
 						if runtime.GOOS == "windows" {
@@ -1257,14 +1378,12 @@ func (vm *captureViewModel) renderCertModal(c *ui.Context, p palette) {
 							FontSize(10.5).TextColor(p.textMuted).Wrap()
 						for i, sn := range cert.EnvSnippets {
 							s := sn
-							ui.Row(c.Key(fmt.Sprintf("env-sn-%d", i))).Padding(5, 8).Radius(7).
-								Background(p.card).Border(1, p.border).AlignItems(ui.Center).Gap(8).Children(func() {
+							applySmartisanCard(ui.Row(c.Key(fmt.Sprintf("env-sn-%d", i))).Padding(5, 8).AlignItems(ui.Center).Gap(8), p, 7).Children(func() {
 								ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 									ui.Text(c, s.Label).FontSize(10.5).Bold().TextColor(p.textSecondary)
 									ui.Text(c, s.Value).FontSize(10.5).TextColor(p.textMuted).Ellipsis("…")
 								})
-								if ui.Button(c.Key("copy"), "复制").Padding(2.5, 8).Radius(5.5).
-									Cursor(ui.CursorPointer).Clicked() {
+								if renderMiniIconBtn(c, p, "copy", "复制", "复制 "+s.Label+" 配置", svgCopy, 24, 12, false, false) {
 									if vm.app != nil {
 										mygo.Clipboard.WriteText(s.Value)
 									}
@@ -1360,19 +1479,15 @@ func (vm *captureViewModel) renderCaptureTunModal(c *ui.Context, p palette) {
 	st := vm.status
 	winW, winH := c.Size()
 	panelW := min(float32(520), max(float32(360), winW-48))
-	shadowAlpha := float32(0.24)
 	backdropAlpha := float32(0.42)
 	if c.Theme().Dark {
-		shadowAlpha = 0.48
 		backdropAlpha = 0.56
 	}
 	needsWinRestart := runtime.GOOS == "windows" && vm.app != nil && vm.app.eng != nil && vm.app.eng.TunNeedsElevationRestart()
 
 	modal := ui.DialogBase(c.Key("cap-tun-modal"), &vm.tunModalOpen, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha))
-		panel.Width(panelW).MaxHeight(max(float32(300), winH-56)).Padding(18).Gap(12).Radius(14).
-			Background(p.card).Border(1, p.borderStrong).
-			Shadow(0, 12, 34, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		applyStyleModalPanel(panel.Width(panelW).MaxHeight(max(float32(300), winH-56)).Padding(18).Gap(12), p, c.Theme().Dark, 14)
 
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			iconBg := p.accentSoft
@@ -1383,20 +1498,16 @@ func (vm *captureViewModel) renderCaptureTunModal(c *ui.Context, p palette) {
 				iconFg = p.success
 				title = "全机流量抓包已启用（TUN 模式）"
 			}
-			ui.Box(c).Size(26, 26).Radius(7.5).Background(iconBg).Center().Children(func() {
+			iconBox := ui.Box(c).Size(26, 26).Radius(7.5).Background(iconBg).Center()
+			if p.smartisan {
+				applySmartisanButton(iconBox, p, 7.5, false)
+			}
+			iconBox.Children(func() {
 				ui.Icon(c, svgGlobe).Size(14.5, 14.5).TextColor(iconFg)
 			})
 			ui.Text(c, title).FontSize(14.5).Bold().TextColor(p.text)
 			ui.Spacer(c)
-			closeBtn := ui.Box(c.Key("cap-tun-modal-close")).Size(24, 24).Radius(6).Center().
-				Cursor(ui.CursorPointer).Label("关闭").Tooltip("关闭")
-			if closeBtn.Hovered() {
-				closeBtn.Background(p.pillBg)
-			}
-			closeBtn.Children(func() {
-				ui.Icon(c, svgClose).Size(13, 13).TextColor(p.textMuted)
-			})
-			if !vm.tunBusy && closeBtn.Clicked() {
+			if renderMiniIconBtn(c, p, "cap-tun-modal-close", "关闭", "关闭", svgClose, 24, 13, false, false) && !vm.tunBusy {
 				vm.tunModalOpen = false
 				vm.tunModalErr = ""
 			}
@@ -1418,8 +1529,7 @@ func (vm *captureViewModel) renderCaptureTunModal(c *ui.Context, p palette) {
 
 			ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 				ui.Spacer(c)
-				if applyPointerCursor(ui.Button(c.Key("cap-tun-keep"), "保持开启").Padding(6, 14).Radius(7.5).
-					Disabled(vm.tunBusy), vm.tunBusy).Clicked() {
+				if renderSmartisanTactileButton(c, p, "cap-tun-keep", "保持开启", "", vm.tunBusy).Clicked() {
 					vm.tunModalOpen = false
 					vm.tunModalErr = ""
 				}
@@ -1427,15 +1537,20 @@ func (vm *captureViewModel) renderCaptureTunModal(c *ui.Context, p palette) {
 				if vm.tunBusy {
 					disableLbl = "正在关闭并还原路由…"
 				}
-				stopBtn := ui.Row(c.Key("cap-tun-disable")).Padding(6, 13).Radius(7.5).
-					Background(p.dangerSoft).Border(1, p.danger).AlignItems(ui.Center).Gap(5).Label("关闭 TUN 模式")
+				stopBtn := ui.ButtonBase(c.Key("cap-tun-disable")).Height(smartisanControlHeight).Padding(0, 13).
+					AlignItems(ui.Center).Center().Label("关闭 TUN 模式").Disabled(vm.tunBusy)
+				if p.smartisan {
+					applySmartisanPressed(stopBtn, p, 7.5, p.danger.Alpha(0.55), !vm.tunBusy && stopBtn.Hovered())
+				} else {
+					stopBtn.Radius(7.5).Background(p.dangerSoft).Border(1, p.danger)
+				}
 				if vm.tunBusy {
 					stopBtn.Opacity(0.6)
 				} else {
 					stopBtn.Cursor(ui.CursorPointer)
 				}
 				stopBtn.Children(func() {
-					ui.Text(c, disableLbl).FontSize(12).Bold().TextColor(p.danger).NoWrap()
+					ui.Text(c, disableLbl).FontSize(11.5).Bold().TextColor(p.danger).NoWrap()
 				})
 				if !vm.tunBusy && stopBtn.Clicked() {
 					vm.toggleTunFromCapture(false)
@@ -1465,14 +1580,18 @@ func (vm *captureViewModel) renderCaptureTunModal(c *ui.Context, p palette) {
 
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Spacer(c)
-			if applyPointerCursor(ui.Button(c.Key("cap-tun-cancel"), "暂不开启").Padding(6, 14).Radius(7.5).
-				Disabled(vm.tunBusy), vm.tunBusy).Clicked() {
+			if renderSmartisanTactileButton(c, p, "cap-tun-cancel", "暂不开启", "", vm.tunBusy).Clicked() {
 				vm.tunModalOpen = false
 				vm.tunModalErr = ""
 			}
 			if needsWinRestart {
-				if ui.PrimaryButton(c.Key("cap-tun-win-relaunch"), "以管理员身份重启").Padding(6, 14).Radius(7.5).
-					Cursor(ui.CursorPointer).Clicked() {
+				relaunchBtn := ui.ButtonBase(c.Key("cap-tun-win-relaunch")).Height(smartisanControlHeight).Padding(0, 14).
+					AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("以管理员身份重启")
+				applySmartisanPrimaryButton(relaunchBtn, p, p.accent, 7.5, relaunchBtn.Hovered())
+				relaunchBtn.Children(func() {
+					ui.Text(c, "以管理员身份重启").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if relaunchBtn.Clicked() {
 					if err := vm.app.eng.RelaunchAsAdmin(); err != nil {
 						vm.tunModalErr = err.Error()
 					} else {
@@ -1487,8 +1606,19 @@ func (vm *captureViewModel) renderCaptureTunModal(c *ui.Context, p palette) {
 				if vm.tunBusy {
 					confirmLbl = "正在授权并启动 TUN…"
 				}
-				if applyPointerCursor(ui.PrimaryButton(c.Key("cap-tun-confirm"), confirmLbl).Padding(6, 14).Radius(7.5).
-					Disabled(vm.tunBusy), vm.tunBusy).Clicked() {
+				confirmBtn := ui.ButtonBase(c.Key("cap-tun-confirm")).Height(smartisanControlHeight).Padding(0, 14).
+					AlignItems(ui.Center).Center().Label(confirmLbl).Disabled(vm.tunBusy)
+				if vm.tunBusy {
+					applySmartisanPrimaryButton(confirmBtn, p, p.accent, 7.5, false)
+					confirmBtn.Opacity(0.55)
+				} else {
+					confirmBtn.Cursor(ui.CursorPointer)
+					applySmartisanPrimaryButton(confirmBtn, p, p.accent, 7.5, confirmBtn.Hovered())
+				}
+				confirmBtn.Children(func() {
+					ui.Text(c, confirmLbl).FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if !vm.tunBusy && confirmBtn.Clicked() {
 					vm.toggleTunFromCapture(true)
 				}
 			}

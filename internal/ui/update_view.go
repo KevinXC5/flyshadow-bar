@@ -27,7 +27,7 @@ func (vm *viewModel) renderUpdateTopBanner(c *ui.Context, p palette) {
 				if pctLabel != "" {
 					ui.Text(c, pctLabel).FontSize(11).Bold().TextColor(p.accent).NoWrap()
 				}
-				if ui.Button(c.Key("btn-banner-cancel-update"), "取消").Padding(4, 9).Radius(6).Cursor(ui.CursorPointer).Clicked() {
+				if renderToolbarIconBtn(c, p, "btn-banner-cancel-update", "取消", "取消下载", svgClose, false, p.danger, p.dangerSoft, p.danger, false) {
 					vm.cancelUpdateDownload()
 				}
 			})
@@ -57,12 +57,17 @@ func (vm *viewModel) renderUpdateTopBanner(c *ui.Context, p palette) {
 					FontSize(10.5).TextColor(p.textSecondary).Wrap()
 			})
 			if hasNewer && vm.updateCanReinstall {
-				if ui.Button(c.Key("btn-banner-supersede"), "下新版").Padding(5, 10).Radius(7).
-					Cursor(ui.CursorPointer).Tooltip("覆盖下载最新版本 " + vm.updateAvailable).Clicked() {
+				if renderSmartisanTactileButton(c, p, "btn-banner-supersede", "下新版", "覆盖下载最新版本 "+vm.updateAvailable, false).Clicked() {
 					vm.installNativeUpdate()
 				}
 			}
-			if ui.PrimaryButton(c.Key("btn-banner-restart"), "立即重启").Padding(5, 12).Radius(7).Cursor(ui.CursorPointer).Clicked() {
+			restartBannerBtn := ui.ButtonBase(c.Key("btn-banner-restart")).Height(smartisanControlHeight).Padding(0, 12).
+				AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("立即重启")
+			applySmartisanPrimaryButton(restartBannerBtn, p, p.success, 7.5, restartBannerBtn.Hovered())
+			restartBannerBtn.Children(func() {
+				ui.Text(c, "立即重启").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+			})
+			if restartBannerBtn.Clicked() {
 				vm.restartForUpdate()
 			}
 		})
@@ -114,24 +119,42 @@ func (vm *viewModel) renderUpdateSection(c *ui.Context, p palette) {
 
 			switch {
 			case vm.updateDownloading:
-				if ui.Button(c.Key("btn-cancel-update"), "取消").Padding(5, 11).Radius(7).Cursor(ui.CursorPointer).Clicked() {
+				if renderToolbarIconBtn(c, p, "btn-cancel-update", "取消", "取消下载", svgClose, false, p.danger, p.dangerSoft, p.danger, false) {
 					vm.cancelUpdateDownload()
 				}
 			case vm.updateInstalled:
 				if hasNewer && vm.updateCanReinstall {
-					if ui.Button(c.Key("btn-install-supersede"), "更新至最新版").Padding(5, 10).Radius(7).Cursor(ui.CursorPointer).Clicked() {
+					if renderSmartisanTactileButton(c, p, "btn-install-supersede", "更新至最新版", "", false).Clicked() {
 						vm.installNativeUpdate()
 					}
 				}
-				if ui.PrimaryButton(c.Key("btn-restart-update"), "立即重启").Padding(5, 11).Radius(7).Cursor(ui.CursorPointer).Clicked() {
+				restartBtn := ui.ButtonBase(c.Key("btn-restart-update")).Height(smartisanControlHeight).Padding(0, 11).
+					AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("立即重启")
+				applySmartisanPrimaryButton(restartBtn, p, p.success, 7.5, restartBtn.Hovered())
+				restartBtn.Children(func() {
+					ui.Text(c, "立即重启").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if restartBtn.Clicked() {
 					vm.restartForUpdate()
 				}
 			case vm.updateNativeEnabled && vm.updateAvailable != "":
-				if ui.PrimaryButton(c.Key("btn-install-update"), "立即更新").Padding(5, 11).Radius(7).Cursor(ui.CursorPointer).Clicked() {
+				installBtn := ui.ButtonBase(c.Key("btn-install-update")).Height(smartisanControlHeight).Padding(0, 11).
+					AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("立即更新")
+				applySmartisanPrimaryButton(installBtn, p, p.accent, 7.5, installBtn.Hovered())
+				installBtn.Children(func() {
+					ui.Text(c, "立即更新").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if installBtn.Clicked() {
 					vm.installNativeUpdate()
 				}
 			case vm.updateResult != nil && vm.updateResult.HasUpdate && vm.updateResult.ReleaseURL != "":
-				if ui.PrimaryButton(c.Key("btn-open-release"), "前往下载").Padding(5, 11).Radius(7).Cursor(ui.CursorPointer).Clicked() {
+				openBtn := ui.ButtonBase(c.Key("btn-open-release")).Height(smartisanControlHeight).Padding(0, 11).
+					AlignItems(ui.Center).Center().Cursor(ui.CursorPointer).Label("前往下载")
+				applySmartisanPrimaryButton(openBtn, p, p.accent, 7.5, openBtn.Hovered())
+				openBtn.Children(func() {
+					ui.Text(c, "前往下载").FontSize(11.5).Bold().TextColor(ui.Hex("#ffffff")).NoWrap()
+				})
+				if openBtn.Clicked() {
 					releaseURL := vm.updateResult.ReleaseURL
 					if vm.app != nil {
 						go func() { _ = mygo.Shell.OpenExternal(releaseURL) }()
@@ -139,7 +162,22 @@ func (vm *viewModel) renderUpdateSection(c *ui.Context, p palette) {
 				}
 			}
 			if !vm.updateDownloading {
-				if applyPointerCursor(ui.Button(c.Key("btn-check-update"), "检查更新").Disabled(vm.checkingUpdate).Padding(5, 11).Radius(7), vm.checkingUpdate).Clicked() {
+				checkBtn := ui.ButtonBase(c.Key("btn-check-update")).Size(smartisanControlHeight, smartisanControlHeight).
+					AlignItems(ui.Center).Center().Label("检查更新").Tooltip("检查新版本").Disabled(vm.checkingUpdate)
+				if vm.checkingUpdate {
+					applySmartisanPressed(checkBtn, p, 7.5, p.borderStrong, false)
+				} else {
+					checkBtn.Cursor(ui.CursorPointer)
+					applySmartisanButton(checkBtn, p, 7.5, checkBtn.Hovered())
+				}
+				checkBtn.Children(func() {
+					if vm.checkingUpdate {
+						ui.Spinner(c).Size(13, 13)
+					} else {
+						ui.Icon(c, svgRefresh).Size(14, 14).TextColor(p.textSecondary)
+					}
+				})
+				if !vm.checkingUpdate && checkBtn.Clicked() {
 					vm.checkUpdate()
 				}
 			}

@@ -960,6 +960,23 @@ func (a *App) setThemeMode(mode string) {
 	}
 }
 
+func (a *App) setUIStyle(style string) {
+	style = config.NormalizeUIStyle(style)
+	a.prefs.UIStyle = style
+	if updated, err := config.UpdateAppPrefs(a.prefsPath, func(p *config.AppPrefs) {
+		p.UIStyle = style
+		a.mergePendingWindowPos(p)
+	}); err == nil {
+		a.prefs = updated
+	}
+	if a.win != nil {
+		a.win.Invalidate()
+	}
+	if a.captureWin != nil {
+		a.captureWin.Invalidate()
+	}
+}
+
 // calcPreferredCaptureWindowSize 根据主屏工作区自适应计算抓包分析大窗口默认尺寸：
 // 大屏默认 1360×860 便于完整浏览 Headers 与格式化 JSON Body，小屏则贴合工作区保留安全边距。
 func calcPreferredCaptureWindowSize() (int, int) {

@@ -343,9 +343,27 @@ type WindowPosition struct {
 	Y int `json:"y"`
 }
 
+const (
+	// UIStyleSmartisan 为默认界面风格：锤子 OS 轻拟物工业设计。
+	UIStyleSmartisan = "smartisan"
+	// UIStyleClassic 为保留的原版经典简约扁平风格。
+	UIStyleClassic = "classic"
+)
+
+// NormalizeUIStyle 规范化界面风格取值，未配置或无效值均默认回退为轻拟物风。
+func NormalizeUIStyle(style string) string {
+	switch strings.ToLower(strings.TrimSpace(style)) {
+	case UIStyleClassic:
+		return UIStyleClassic
+	default:
+		return UIStyleSmartisan
+	}
+}
+
 // AppPrefs 保存 flyshadow-bar 自身的轻量界面偏好，避免污染官方 config.json。
 type AppPrefs struct {
 	ThemeMode                string          `json:"themeMode"`                          // system | light | dark
+	UIStyle                  string          `json:"uiStyle,omitempty"`                  // smartisan（默认）| classic
 	ShowTraySpeed            bool            `json:"showTraySpeed"`                      // macOS 菜单栏是否显示实时速率
 	UpdateRepo               string          `json:"updateRepo,omitempty"`
 	SysProxyExcludedServices []string        `json:"sysProxyExcludedServices,omitempty"` // macOS 系统代理排除的网络服务名列表

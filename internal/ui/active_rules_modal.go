@@ -216,39 +216,31 @@ func (vm *viewModel) renderActiveRulesModal(c *ui.Context, p palette) {
 	winW, winH := c.Size()
 	panelW := min(float32(464), max(float32(340), winW-28))
 	panelH := min(float32(620), max(float32(420), winH-56))
-	shadowAlpha := float32(0.22)
 	backdropAlpha := float32(0.40)
 	if c.Theme().Dark {
-		shadowAlpha = 0.45
 		backdropAlpha = 0.54
 	}
 
 	modal := ui.DialogBase(c.Key("active-rules-modal"), &st.open, func(backdrop, panel ui.Element) {
 		backdrop.Background(ui.RGBA(0, 0, 0, backdropAlpha))
-		panel.Width(panelW).Height(panelH).Padding(14).Gap(9).Radius(13).
-			Background(p.card).Border(1, p.borderStrong).
-			Shadow(0, 10, 30, 0, ui.RGBA(0, 0, 0, shadowAlpha))
+		applyStyleModalPanel(panel.Width(panelW).Height(panelH).Padding(14).Gap(9), p, c.Theme().Dark, 13)
 
 		// 1. 弹窗标题栏
 		ui.Row(c).AlignItems(ui.Center).Gap(7).Children(func() {
-			ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center().Children(func() {
+			iconBox := ui.Box(c).Size(24, 24).Radius(7).Background(p.accentSoft).Center()
+			if p.smartisan {
+				applySmartisanButton(iconBox, p, 7, false)
+			}
+			iconBox.Children(func() {
 				ui.Icon(c, svgLayers).Size(13, 13).TextColor(p.accent)
 			})
 			ui.Text(c, "生效分流规则").FontSize(14).Bold().TextColor(p.text).NoWrap()
-			renderMiniTag(c, fmt.Sprintf("%d 条", len(st.entries)), p.accent, p.accentSoft)
+			renderMiniTag(c, p, fmt.Sprintf("%d 条", len(st.entries)), p.accent, p.accentSoft)
 			if vm.snap.GeoIPLoaded {
-				renderMiniTag(c, "GeoIP 已加载", p.success, p.successSoft)
+				renderMiniTag(c, p, "GeoIP 已加载", p.success, p.successSoft)
 			}
 			ui.Spacer(c)
-			closeBtn := ui.Box(c.Key("btn-active-rules-close")).Size(24, 24).Radius(6).Center().
-				Cursor(ui.CursorPointer).Label("关闭生效规则").Tooltip("关闭")
-			if closeBtn.Hovered() {
-				closeBtn.Background(p.pillBg)
-			}
-			closeBtn.Children(func() {
-				ui.Icon(c, svgClose).Size(13, 13).TextColor(p.textMuted)
-			})
-			if closeBtn.Clicked() {
+			if renderMiniIconBtn(c, p, "btn-active-rules-close", "关闭生效规则", "关闭", svgClose, 24, 13, false, false) {
 				vm.closeActiveRulesModal()
 			}
 		})
@@ -261,9 +253,9 @@ func (vm *viewModel) renderActiveRulesModal(c *ui.Context, p palette) {
 			vm.renderActiveRuleStatCard(c, p, "stat-reject", "拒绝", st.rejectCount, 1, p.danger, p.dangerSoft, p.danger)
 		})
 
-		// 3. 搜索框 + 来源筛选药丸
+		// 3. 搜索框（拟物微凹输入槽）
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			ui.SearchField(c.Key("ar-search"), &st.searchQuery).Grow(1).Placeholder("搜索域名、IP/CIDR、进程或分组…")
+			applySmartisanInput(ui.SearchField(c.Key("ar-search"), &st.searchQuery).Grow(1).Placeholder("搜索域名、IP/CIDR、进程或分组…"), p)
 		})
 
 		// 来源分布筛选行
@@ -336,19 +328,29 @@ func (vm *viewModel) renderActiveRulesModal(c *ui.Context, p palette) {
 func (vm *viewModel) renderActiveRuleStatCard(c *ui.Context, p palette, key, label string, count, actionCode int, valueColor, activeBg, activeBorder ui.Color) {
 	st := &vm.activeRulesModal
 	selected := st.actionFilter == actionCode
-	card := ui.Column(c.Key(key)).Grow(1).Padding(7, 8).Gap(2).Radius(9).
+	card := ui.Column(c.Key(key)).Grow(1).Padding(7, 8).Gap(2).
 		Cursor(ui.CursorPointer).Label(label)
-	if selected {
-		card.Background(activeBg).Border(1, activeBorder)
+	hovered := card.Hovered()
+	if p.smartisan {
+		if selected {
+			applySmartisanPressed(card, p, 9, activeBorder, hovered)
+		} else {
+			applySmartisanButton(card, p, 9, hovered)
+		}
 	} else {
-		card.Background(p.cardElevated).Border(1, p.border)
-		if card.Hovered() {
-			card.Background(p.cardHover)
+		card.Radius(9)
+		if selected {
+			card.Background(activeBg).Border(1, activeBorder)
+		} else {
+			card.Background(p.cardElevated).Border(1, p.border)
+			if hovered {
+				card.Background(p.cardHover)
+			}
 		}
 	}
 	card.Children(func() {
 		ui.Text(c, label).FontSize(10).TextColor(p.textMuted).NoWrap()
-		ui.Text(c, fmt.Sprintf("%d", count)).FontSize(14).Bold().TextColor(valueColor).NoWrap()
+		ui.Text(c, fmt.Sprintf("%d", count)).FontSize(14).Bold().FontFeatures("tnum").TextColor(valueColor).NoWrap()
 	})
 	if card.Clicked() {
 		if st.actionFilter == actionCode && actionCode >= 0 {
@@ -361,52 +363,14 @@ func (vm *viewModel) renderActiveRuleStatCard(c *ui.Context, p palette, key, lab
 
 func (vm *viewModel) renderActiveRuleSourceChip(c *ui.Context, p palette, src, label string) {
 	st := &vm.activeRulesModal
-	selected := st.sourceFilter == src
-	chip := ui.Row(c.Key("ar-src-"+nonEmpty(src, "all"))).Padding(2.5, 8).Radius(99).
-		Cursor(ui.CursorPointer).AlignItems(ui.Center).Label(label)
-	if selected {
-		chip.Background(p.accentSoft).Border(1, p.borderStrong)
-	} else {
-		chip.Background(p.cardElevated).Border(1, p.border)
-		if chip.Hovered() {
-			chip.Background(p.cardHover)
-		}
-	}
-	chip.Children(func() {
-		txt := ui.Text(c, label).FontSize(10.5).NoWrap()
-		if selected {
-			txt.Bold().TextColor(p.accent)
-		} else {
-			txt.TextColor(p.textSecondary)
-		}
-	})
-	if chip.Clicked() {
+	if renderSelectableChip(c, p, "ar-src-"+nonEmpty(src, "all"), label, label, "", st.sourceFilter == src, p.accent, p.accentSoft, 99) {
 		st.sourceFilter = src
 	}
 }
 
 func (vm *viewModel) renderActiveRuleMatchChip(c *ui.Context, p palette, matching int, label string) {
 	st := &vm.activeRulesModal
-	selected := st.matchFilter == matching
-	chip := ui.Row(c.Key(fmt.Sprintf("ar-mt-%d", matching))).Padding(2, 7.5).Radius(6).
-		Cursor(ui.CursorPointer).AlignItems(ui.Center).Label(label)
-	if selected {
-		chip.Background(p.accentSoft).Border(1, p.borderStrong)
-	} else {
-		chip.Background(p.cardElevated).Border(1, p.border)
-		if chip.Hovered() {
-			chip.Background(p.cardHover)
-		}
-	}
-	chip.Children(func() {
-		txt := ui.Text(c, label).FontSize(10).NoWrap()
-		if selected {
-			txt.Bold().TextColor(p.accent)
-		} else {
-			txt.TextColor(p.textSecondary)
-		}
-	})
-	if chip.Clicked() {
+	if renderSelectableChip(c, p, fmt.Sprintf("ar-mt-%d", matching), label, label, "", st.matchFilter == matching, p.accent, p.accentSoft, 6) {
 		if st.matchFilter == matching && matching >= 0 {
 			st.matchFilter = -1
 		} else {
@@ -419,54 +383,51 @@ func (vm *viewModel) renderActiveRuleRow(c *ui.Context, p palette, entry config.
 	r := entry.Rule
 	ui.Box(c).Padding(0, 10, 4, 0).Children(func() {
 		row := ui.Row(c.Key(fmt.Sprintf("ar-row-%d", entry.Order))).
-			Padding(7, 9).Radius(9).Background(p.cardElevated).Border(1, p.border).
-			AlignItems(ui.Center).Gap(8)
-		if row.Hovered() {
-			row.Background(p.cardHover)
+			Padding(7, 9).AlignItems(ui.Center).Gap(8)
+		if p.smartisan {
+			applySmartisanWell(row, p, 9)
+			if row.Hovered() {
+				row.Background(p.cardHover)
+			}
+		} else {
+			row.Radius(9).Background(p.cardElevated).Border(1, p.border)
+			if row.Hovered() {
+				row.Background(p.cardHover)
+			}
 		}
 		row.Children(func() {
 			// 优先级序号
 			ui.Box(c).MinWidth(40).AlignItems(ui.Start).Children(func() {
-				ui.Text(c, fmt.Sprintf("#%d", entry.Order)).FontSize(10).TextColor(p.textMuted).NoWrap()
+				ui.Text(c, fmt.Sprintf("#%d", entry.Order)).FontSize(10).FontFeatures("tnum").TextColor(p.textMuted).NoWrap()
 			})
 
-			// 规则主值 + 结构化元标签
+			// 规则主值 + 拟物结构化元标签
 			ui.Column(c).Grow(1).MinWidth(0).Gap(3).Children(func() {
 				ui.Text(c, r.Domain).FontSize(12).Bold().TextColor(p.text).
 					Ellipsis("…").Tooltip(r.Domain)
 
 				ui.Row(c).AlignItems(ui.Center).Gap(4.5).Children(func() {
 					if entry.Source == config.RuleSourceCustom {
-						renderMiniTag(c, "自定义", p.warning, p.warningSoft)
+						renderMiniTag(c, p, "自定义", p.warning, p.warningSoft)
 					} else {
-						renderMiniTag(c, "订阅", p.textMuted, p.pillBg)
+						renderMiniTag(c, p, "订阅", p.textMuted, p.pillBg)
 					}
-					renderMiniTag(c, config.RuleMatchingLabel(r.Matching), p.textSecondary, p.pillBg)
+					renderMiniTag(c, p, config.RuleMatchingLabel(r.Matching), p.textSecondary, p.pillBg)
 					if lbl := strings.TrimSpace(r.Label); lbl != "" {
-						renderMiniTag(c, "#"+lbl, p.accent, p.accentSoft)
+						renderMiniTag(c, p, "#"+lbl, p.accent, p.accentSoft)
 					}
 					if r.DirectConnPriority > 0 {
-						renderMiniTag(c, "直连优先", p.success, p.successSoft)
+						renderMiniTag(c, p, "直连优先", p.success, p.successSoft)
 					}
 				})
 			})
 
 			// 动作语义胶囊
 			actFg, actBg := ruleActionColors(r.ProxyType, p)
-			renderPill(c, config.RuleActionLabel(r.ProxyType), actFg, actBg)
+			renderPill(c, p, config.RuleActionLabel(r.ProxyType), actFg, actBg)
 
-			// 复制规则值按钮
-			copyBtn := ui.Box(c.Key("copy")).Size(22, 22).Radius(5).Center().
-				Cursor(ui.CursorPointer).Label("复制规则").Tooltip("复制规则内容")
-			copyColor := p.textMuted
-			if copyBtn.Hovered() {
-				copyBtn.Background(p.pillBg)
-				copyColor = p.text
-			}
-			copyBtn.Children(func() {
-				ui.Icon(c, svgCopy).Size(12, 12).TextColor(copyColor)
-			})
-			if copyBtn.Clicked() {
+			// 复制规则值小物理方键
+			if renderMiniIconBtn(c, p, "copy", "复制规则", "复制规则内容", svgCopy, 24, 12, false, false) {
 				if vm.app != nil {
 					mygo.Clipboard.WriteText(r.Domain)
 				}

@@ -717,8 +717,8 @@ func TestActiveRulesModalBrowseAndFilter(t *testing.T) {
 	}
 
 	tt := ui.NewTester(vm.render, 500, 820)
-	if !tt.HasText("查看规则") {
-		t.Fatalf("settings tab missing 查看规则 button, texts=%v", tt.Texts())
+	if _, ok := tt.AccessByRole(ui.RoleButton, "查看规则"); !ok {
+		t.Fatalf("settings tab missing 查看规则 icon button, texts=%v", tt.Texts())
 	}
 	if err := tt.Click("查看规则"); err != nil {
 		t.Fatalf("click 查看规则: %v", err)
@@ -1157,6 +1157,104 @@ func TestNodeDualDelayAndUDPBoostSupportState(t *testing.T) {
 	tt.Frame()
 	if !tt.HasText("当前节点不支持 UDP 加速") {
 		t.Fatalf("clicking unsupported UDP 加速 tile should show toast, texts=%v", tt.Texts())
+	}
+}
+
+func TestUIStyleSwitchBetweenSmartisanAndClassic(t *testing.T) {
+	snap := engine.Snapshot{
+		AppVersion:             "0.2.15-test",
+		CoreVersion:            "2.0.4",
+		GeoIPLoaded:            true,
+		RuleCount:              1286,
+		State:                  engine.StateConnected,
+		Mode:                   "rule",
+		ModeCode:               core.ProxyModeRule,
+		ProxyPort:              7890,
+		SystemProxy:            true,
+		UDPAccelerationEnabled: true,
+		HasCloudAuth:           true,
+		UploadSpeedBps:         384 * 1024,
+		DownloadSpeedBps:       4 * 1024 * 1024,
+		TunnelPingMs:           36,
+		CurrentNode: &engine.NodeSnapshot{
+			ID:          1,
+			DisplayName: "香港 01",
+			EnableQuic:  true,
+			NativeUDP:   true,
+			Selected:    true,
+			DelayMs:     36,
+			TCPDelayMs:  42,
+			UDPDelayMs:  36,
+		},
+		Nodes: []engine.NodeSnapshot{
+			{ID: 1, DisplayName: "香港 01", EnableQuic: true, NativeUDP: true, Selected: true, DelayMs: 36, TCPDelayMs: 42, UDPDelayMs: 36},
+			{ID: 2, DisplayName: "日本 02", DelayMs: 74, TCPDelayMs: 74},
+		},
+		CustomRules: []config.DomainRule{
+			{ID: 1, Enable: config.IntPtr(1), Domain: "example.com", Matching: config.MatchDomainSuffix, ProxyType: 2, Label: ""},
+		},
+		RuleLabels:       []string{config.DefaultRuleActiveSentinel},
+		ActiveRuleLabels: []string{config.DefaultRuleActiveSentinel},
+	}
+
+	vm := newViewModel(nil, snap)
+	vm.connections = []core.ConnectionInfo{
+		{Protocol: "TCP", SourceAddr: "127.0.0.1", SourcePort: 54321, TargetAddr: "api.example.com", TargetPort: 443, ProcessName: "curl", ProxyType: "Proxy", UploadTrafficTotal: 1024, DownloadTrafficTotal: 4096},
+	}
+	vm.procTraffic = engine.ProcessTrafficSnapshot{
+		TotalProxyUpload:   1024,
+		TotalProxyDownload: 4096,
+		Processes: []engine.ProcessTrafficStat{
+			{ProcessName: "curl", ProxyUploadBytes: 1024, ProxyDownloadBytes: 4096, ActiveConns: 1, TotalConns: 1},
+		},
+	}
+	if !vm.isSmartisan() || vm.currentUIStyle() != config.UIStyleSmartisan {
+		t.Fatalf("默认界面风格应为拟物风 (%s), got %q", config.UIStyleSmartisan, vm.currentUIStyle())
+	}
+
+	tt := ui.NewTester(vm.render, 500, 1080)
+	// 切到设置页并校验「界面风格」可视化预览双卡片
+	if err := tt.Click("设置"); err != nil {
+		t.Fatalf("click 设置: %v", err)
+	}
+	if !tt.HasText("界面风格") || !tt.HasText("拟物") || !tt.HasText("简约") {
+		t.Fatalf("设置页缺少界面风格可视化卡片: texts=%v", tt.Texts())
+	}
+	smartCard, okSmart := tt.AccessByRole(ui.RoleButton, "拟物")
+	classicCard, okClassic := tt.AccessByRole(ui.RoleButton, "简约")
+	if !okSmart || !okClassic {
+		t.Fatalf("expected visual style picker button cards, smart=%v classic=%v", okSmart, okClassic)
+	}
+	if smartCard.Bounds.H < 100 || classicCard.Bounds.H < 100 {
+		t.Fatalf("style picker cards should render full preview height: smart=%+v classic=%+v", smartCard.Bounds, classicCard.Bounds)
+	}
+	tt.Move(classicCard.Bounds.X+classicCard.Bounds.W/2, classicCard.Bounds.Y+classicCard.Bounds.H/2)
+	if got := tt.Cursor(); got != ui.CursorPointer {
+		t.Fatalf("hover style card cursor = %v, want CursorPointer", got)
+	}
+
+	// 点击「简约」可视化卡片切换风格
+	if err := tt.Click("简约"); err != nil {
+		t.Fatalf("click 简约: %v", err)
+	}
+	if vm.isSmartisan() || vm.currentUIStyle() != config.UIStyleClassic {
+		t.Fatalf("点击简约后风格未切换为 classic: got %q", vm.currentUIStyle())
+	}
+
+	// 依次在简约风下渲染 4 个主 Tab 以及模态框确保零 panic
+	for _, tabName := range []string{"节点", "规则", "连接", "设置"} {
+		if err := tt.Click(tabName); err != nil {
+			t.Fatalf("classic mode click %s: %v", tabName, err)
+		}
+		tt.Frame()
+	}
+
+	// 切回「拟物」风格
+	if err := tt.Click("拟物"); err != nil {
+		t.Fatalf("click 拟物: %v", err)
+	}
+	if !vm.isSmartisan() || vm.currentUIStyle() != config.UIStyleSmartisan {
+		t.Fatalf("点击拟物后风格未切回 smartisan: got %q", vm.currentUIStyle())
 	}
 }
 

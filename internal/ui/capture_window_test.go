@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/KevinXC5/flyshadow-bar/internal/capture"
+	"github.com/KevinXC5/flyshadow-bar/internal/config"
 	"github.com/KevinXC5/flyshadow-bar/internal/engine"
 )
 
@@ -122,6 +123,21 @@ func TestCaptureWindowRendersHTTPAndUDPAndCertSafetyModal(t *testing.T) {
 	if !tester.HasText("全机流量抓包已启用（TUN 模式）") || !tester.HasText("关闭 TUN（切回仅代理抓包）") {
 		t.Fatalf("expected active TUN modal texts, got %v", tester.Texts())
 	}
+
+	// 默认拟物风；切回简约风渲染抓包列表、详情与弹窗同样应干净无错
+	if !vm.isSmartisan() {
+		t.Fatalf("抓包窗口默认应启用拟物风格")
+	}
+	vm.uiStyleOverride = config.UIStyleClassic
+	if vm.isSmartisan() {
+		t.Fatalf("设置 uiStyleOverride=classic 后应切回简约风格")
+	}
+	vm.tunModalOpen = false
+	vm.selectedID = 1
+	vm.detailTab = 0
+	tester.Frame()
+	vm.certModalOpen = true
+	tester.Frame()
 }
 
 func TestTunSafetyBulletsPlatformLocalization(t *testing.T) {

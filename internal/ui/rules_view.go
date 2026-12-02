@@ -27,13 +27,13 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 	snap := vm.snap
 
 	// 1. 顶部极速添加 / 编辑自定义规则卡片
-	ui.Column(c).Padding(10, 12).Gap(8).Radius(12).Background(p.card).Border(1, p.border).Children(func() {
-		// 第一行：输入框 + 标签 + 提交/取消按钮
+	applySmartisanCard(ui.Column(c).Padding(10, 12).Gap(8), p, 11.5).Children(func() {
+		// 第一行：输入框 + 标签 + 提交/取消按钮（严格等高 28px）
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-			inp := ui.TextInput(c.Key("rule-domain-input"), &vm.ruleDomainDraft).
-				Grow(1).Placeholder("域名、IP/CIDR 或进程名")
-			ui.TextInput(c.Key("rule-label-input"), &vm.ruleLabelDraft).
-				Width(76).Placeholder("分组")
+			inp := applySmartisanInput(ui.TextInput(c.Key("rule-domain-input"), &vm.ruleDomainDraft).
+				Grow(1).Placeholder("域名、IP/CIDR 或进程名"), p)
+			applySmartisanInput(ui.TextInput(c.Key("rule-label-input"), &vm.ruleLabelDraft).
+				Width(76).Placeholder("分组"), p)
 
 			submitIcon := svgPlus
 			submitTip := "添加"
@@ -41,15 +41,9 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 				submitIcon = svgCheck
 				submitTip = "保存"
 			}
-			submitBtn := ui.Box(c.Key("rule-submit")).Size(30, 30).Radius(8).Center().
-				Background(p.accent).Cursor(ui.CursorPointer).Label(submitTip).Tooltip(submitTip)
-			if submitBtn.Hovered() {
-				submitBtn.Opacity(0.9)
-			}
-			submitBtn.Children(func() {
-				ui.Icon(c, submitIcon).Size(15, 15).TextColor(ui.Hex("#ffffff"))
-			})
-			if submitBtn.Clicked() || inp.Submitted() {
+			hasDraft := strings.TrimSpace(vm.ruleDomainDraft) != "" || vm.editingRuleID > 0
+			submitClicked := renderToolbarIconBtn(c, p, "rule-submit", submitTip, submitTip, submitIcon, hasDraft, p.accent, p.accentSoft, p.borderStrong, false)
+			if submitClicked || inp.Submitted() {
 				vm.submitRuleDraft()
 			}
 			if vm.editingRuleID > 0 {
@@ -59,27 +53,11 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 			}
 		})
 
-		// 第二行：匹配类型快捷选择 + 动作三选一
+		// 第二行：匹配类型快捷选择 + 动作三选一（拟物微凸/按下锁定芯片）
 		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				for _, mt := range quickMatchTypes {
-					selected := vm.ruleMatchDraft == mt.code
-					chip := ui.Row(c.Key(fmt.Sprintf("rm-%d", mt.code))).Padding(3, 7).Radius(6).
-						Cursor(ui.CursorPointer).AlignItems(ui.Center)
-					if selected {
-						chip.Background(p.accentSoft).Border(1, p.borderStrong)
-					} else {
-						chip.Background(p.cardElevated).Border(1, p.border)
-					}
-					chip.Children(func() {
-						txt := ui.Text(c, mt.label).FontSize(10.5).NoWrap()
-						if selected {
-							txt.Bold().TextColor(p.accent)
-						} else {
-							txt.TextColor(p.textSecondary)
-						}
-					})
-					if chip.Clicked() {
+					if renderSelectableChip(c, p, fmt.Sprintf("rm-%d", mt.code), mt.label, mt.label, "", vm.ruleMatchDraft == mt.code, p.accent, p.accentSoft, 6) {
 						vm.ruleMatchDraft = mt.code
 					}
 				}
@@ -100,23 +78,7 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 			}
 			ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
 				for _, act := range actions {
-					selected := vm.ruleActionDraft == act.code
-					pill := ui.Row(c.Key(fmt.Sprintf("ra-%d", act.code))).Padding(3, 8).Radius(6).
-						Cursor(ui.CursorPointer).AlignItems(ui.Center)
-					if selected {
-						pill.Background(act.bg).Border(1, act.fg)
-					} else {
-						pill.Background(p.cardElevated).Border(1, p.border)
-					}
-					pill.Children(func() {
-						txt := ui.Text(c, act.label).FontSize(10.5).NoWrap()
-						if selected {
-							txt.Bold().TextColor(act.fg)
-						} else {
-							txt.TextColor(p.textSecondary)
-						}
-					})
-					if pill.Clicked() {
+					if renderSelectableChip(c, p, fmt.Sprintf("ra-%d", act.code), act.label, act.label, "", vm.ruleActionDraft == act.code, act.fg, act.bg, 6) {
 						vm.ruleActionDraft = act.code
 					}
 				}
@@ -126,7 +88,7 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 
 	// 2. 搜索与动作过滤栏
 	ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
-		ui.SearchField(c.Key("rule-search"), &vm.ruleSearchQuery).Grow(1).Placeholder("搜索规则…")
+		applySmartisanInput(ui.SearchField(c.Key("rule-search"), &vm.ruleSearchQuery).Grow(1).Placeholder("搜索规则…"), p)
 
 		filters := []struct {
 			code  int
@@ -139,9 +101,12 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 		}
 		for _, f := range filters {
 			selected := vm.ruleFilterAction == f.code
-			btn := ui.Button(c.Key(fmt.Sprintf("rf-%d", f.code)), f.label).Padding(5, 8).Radius(7).Cursor(ui.CursorPointer)
+			btn := ui.Button(c.Key(fmt.Sprintf("rf-%d", f.code)), f.label).Height(smartisanControlHeight).Padding(0, 8).Radius(7.5).Cursor(ui.CursorPointer)
 			if selected {
-				btn.Background(p.accentSoft).Border(1, p.borderStrong).TextColor(p.accent)
+				applySmartisanPressed(btn, p, 7.5, p.borderStrong, btn.Hovered())
+				btn.TextColor(p.accent)
+			} else {
+				applySmartisanButton(btn, p, 7.5, btn.Hovered())
 			}
 			if btn.Clicked() {
 				vm.ruleFilterAction = f.code
@@ -149,15 +114,13 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 		}
 
 		if snap.HasCloudAuth {
-			syncBtn := ui.Box(c.Key("rules-sync")).Size(30, 30).Radius(8).Center().
-				Background(p.card).Border(1, p.border).Label("同步云端规则").Tooltip("同步云端规则")
+			syncBtn := ui.Box(c.Key("rules-sync")).Size(smartisanControlHeight, smartisanControlHeight).Center().
+				Label("同步云端规则").Tooltip("同步云端规则")
 			if snap.Syncing {
-				syncBtn.Background(p.accentSoft).Border(1, p.borderStrong)
+				applySmartisanPressed(syncBtn, p, 7.5, p.borderStrong, false)
 			} else {
 				syncBtn.Cursor(ui.CursorPointer)
-				if syncBtn.Hovered() {
-					syncBtn.Background(p.cardHover)
-				}
+				applySmartisanButton(syncBtn, p, 7.5, syncBtn.Hovered())
 			}
 			syncBtn.Children(func() {
 				if snap.Syncing {
@@ -177,13 +140,13 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 		}
 	})
 
-	// 3. 若有多个规则分组标签，显示分组启停药丸栏
+	// 3. 若有多个规则分组标签，显示拟物分组启停药丸栏
 	if len(snap.RuleLabels) > 1 {
 		activeSet := make(map[string]bool, len(snap.ActiveRuleLabels))
 		for _, l := range snap.ActiveRuleLabels {
 			activeSet[l] = true
 		}
-		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+		ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 			ui.Text(c, "分组:").FontSize(11).TextColor(p.textMuted)
 			for _, lbl := range snap.RuleLabels {
 				isOn := activeSet[lbl]
@@ -191,22 +154,7 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 				if lbl == config.DefaultRuleActiveSentinel {
 					name = "默认"
 				}
-				chip := ui.Row(c.Key("rlbl-"+lbl)).Padding(2.5, 8).Radius(99).
-					Cursor(ui.CursorPointer).AlignItems(ui.Center).Tooltip("切换分组")
-				if isOn {
-					chip.Background(p.accentSoft).Border(1, p.borderStrong)
-				} else {
-					chip.Background(p.cardElevated).Border(1, p.border)
-				}
-				chip.Children(func() {
-					txt := ui.Text(c, name).FontSize(10.5).NoWrap()
-					if isOn {
-						txt.Bold().TextColor(p.accent)
-					} else {
-						txt.TextColor(p.textMuted)
-					}
-				})
-				if chip.Clicked() {
+				if renderSelectableChip(c, p, "rlbl-"+lbl, name, name, "切换分组", isOn, p.accent, p.accentSoft, 99) {
 					targetLbl := lbl
 					next := !isOn
 					vm.runAsync(func() error {
@@ -218,52 +166,89 @@ func (vm *viewModel) renderRulesView(c *ui.Context, p palette) {
 	}
 
 	filtered := vm.filteredRules()
-	ui.Row(c).AlignItems(ui.Center).Padding(0, 2).Children(func() {
+	ui.Row(c).AlignItems(ui.Center).Padding(0, 4).Children(func() {
+		if p.smartisan {
+			ui.Text(c, "规则列表").FontSize(11).FontWeight(500).TextColor(p.textMuted).NoWrap()
+			ui.Spacer(c)
+		}
 		summary := fmt.Sprintf("自定义 %d 条 · 生效 %d 条", len(snap.CustomRules), snap.RuleCount)
 		if len(filtered) != len(snap.CustomRules) {
 			summary = fmt.Sprintf("显示 %d / %d 条 · 生效 %d 条", len(filtered), len(snap.CustomRules), snap.RuleCount)
 		}
-		ui.Text(c, summary).FontSize(11).TextColor(p.textMuted)
+		ui.Text(c, summary).FontSize(10.5).FontFeatures("tnum").TextColor(p.textMuted)
 	})
 
-	// 4. 紧凑规则列表（右侧独立细滚动条槽道）
+	// 4. 拟物风整块圆角分组规则卡片 + 内部细线；简约风独立卡片
 	ui.Scroll(c.Key("rules-scroll")).Grow(1).Margin(0, -10, 0, 0).Children(func() {
-		ui.Column(c).Gap(5).Padding(0, 10, 6, 0).Children(func() {
+		if !p.smartisan {
+			ui.Column(c).Gap(5).Padding(0, 10, 6, 0).Children(func() {
+				if len(filtered) == 0 {
+					emptyText := "无匹配规则"
+					if len(snap.CustomRules) == 0 {
+						emptyText = "暂无自定义规则"
+					}
+					ui.Column(c).Padding(28, 16).Center().Children(func() {
+						ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
+					})
+					return
+				}
+				for _, rule := range filtered {
+					vm.renderRuleRow(c, p, rule)
+				}
+			})
+			return
+		}
+		ui.Column(c).Padding(0, 10, 6, 0).Children(func() {
 			if len(filtered) == 0 {
 				emptyText := "无匹配规则"
 				if len(snap.CustomRules) == 0 {
 					emptyText = "暂无自定义规则"
 				}
-				ui.Column(c).Padding(28, 16).Center().Children(func() {
+				applySmartisanCard(ui.Column(c).Padding(28, 16).Center(), p, 12).Children(func() {
 					ui.Text(c, emptyText).FontSize(12.5).TextColor(p.textMuted)
 				})
 				return
 			}
-			for _, rule := range filtered {
-				vm.renderRuleRow(c, p, rule)
-			}
+			applySmartisanCard(ui.Column(c).Clip(), p, 12).Children(func() {
+				for i, rule := range filtered {
+					if i > 0 {
+						ui.Box(c).Padding(0, 12).Children(func() {
+							renderSmartisanDivider(c, p)
+						})
+					}
+					vm.renderRuleRow(c, p, rule)
+				}
+			})
 		})
 	})
 }
 
 func (vm *viewModel) renderRuleRow(c *ui.Context, p palette, rule config.DomainRule) {
 	enabled := rule.IsEnabled()
-	bg := p.card
-	bdr := p.border
-	if vm.editingRuleID == rule.ID {
-		bg = p.cardSelected
-		bdr = p.borderStrong
+	row := ui.Row(c.Key(fmt.Sprintf("rule-%d", rule.ID))).AlignItems(ui.Center).Gap(8)
+	if p.smartisan {
+		row.Padding(8, 11)
+		if vm.editingRuleID == rule.ID {
+			row.Background(p.cardSelected)
+		} else if row.Hovered() {
+			row.Background(p.cardHover)
+		}
+	} else {
+		bg := p.card
+		bdr := p.border
+		if vm.editingRuleID == rule.ID {
+			bg = p.cardSelected
+			bdr = p.borderStrong
+		}
+		row.Padding(7, 10).Radius(10).Background(bg).Border(1, bdr)
 	}
-
-	row := ui.Row(c.Key(fmt.Sprintf("rule-%d", rule.ID))).Padding(7, 10).Radius(10).
-		Background(bg).Border(1, bdr).AlignItems(ui.Center).Gap(8)
 	if !enabled {
 		row.Opacity(0.58)
 	}
 
 	row.Children(func() {
 		swVal := enabled
-		if ui.Switch(c.Key("sw"), &swVal).Cursor(ui.CursorPointer).Changed() {
+		if renderSmartisanSwitch(c, p, "sw", rule.Domain, "", &swVal, false).Changed() {
 			id := rule.ID
 			vm.runAsync(func() error {
 				_, err := vm.app.eng.ToggleCustomRule(id)
@@ -271,35 +256,22 @@ func (vm *viewModel) renderRuleRow(c *ui.Context, p palette, rule config.DomainR
 			}, "")
 		}
 
-		ui.Column(c).Grow(1).Gap(2).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2.5).Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
 				ui.Text(c, rule.Domain).Grow(1).FontSize(12.5).Bold().TextColor(p.text).Ellipsis("…")
 			})
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
-				renderMiniTag(c, config.RuleMatchingLabel(rule.Matching), p.textSecondary, p.pillBg)
+				renderMiniTag(c, p, config.RuleMatchingLabel(rule.Matching), p.textSecondary, p.pillBg)
 				if strings.TrimSpace(rule.Label) != "" {
-					renderMiniTag(c, "#"+rule.Label, p.accent, p.accentSoft)
+					renderMiniTag(c, p, "#"+rule.Label, p.accent, p.accentSoft)
 				}
 			})
 		})
 
 		actFg, actBg := ruleActionColors(rule.ProxyType, p)
-		renderPill(c, config.RuleActionLabel(rule.ProxyType), actFg, actBg)
+		renderPill(c, p, config.RuleActionLabel(rule.ProxyType), actFg, actBg)
 
-		editBtn := ui.Box(c.Key("edit")).Size(26, 26).Center().Radius(6).
-			Cursor(ui.CursorPointer).Label("编辑").Tooltip("编辑")
-		editColor := p.textMuted
-		if vm.editingRuleID == rule.ID {
-			editBtn.Background(p.accentSoft)
-			editColor = p.accent
-		} else if editBtn.Hovered() {
-			editBtn.Background(p.pillBg)
-			editColor = p.text
-		}
-		editBtn.Children(func() {
-			ui.Icon(c, svgEdit).Size(13.5, 13.5).TextColor(editColor)
-		})
-		if editBtn.Clicked() {
+		if renderMiniIconBtn(c, p, "edit", "编辑", "编辑规则", svgEdit, 24, 13, vm.editingRuleID == rule.ID, false) {
 			vm.editingRuleID = rule.ID
 			vm.ruleDomainDraft = rule.Domain
 			vm.ruleMatchDraft = rule.Matching
@@ -307,17 +279,7 @@ func (vm *viewModel) renderRuleRow(c *ui.Context, p palette, rule config.DomainR
 			vm.ruleLabelDraft = rule.Label
 		}
 
-		delBtn := ui.Box(c.Key("del")).Size(26, 26).Center().Radius(6).
-			Cursor(ui.CursorPointer).Label("删除").Tooltip("删除")
-		delColor := p.textMuted
-		if delBtn.Hovered() {
-			delBtn.Background(p.dangerSoft)
-			delColor = p.danger
-		}
-		delBtn.Children(func() {
-			ui.Icon(c, svgTrash).Size(13.5, 13.5).TextColor(delColor)
-		})
-		if delBtn.Clicked() {
+		if renderMiniIconBtn(c, p, "del", "删除", "删除规则", svgTrash, 24, 13, false, true) {
 			id := rule.ID
 			dom := rule.Domain
 			if vm.editingRuleID == id {
