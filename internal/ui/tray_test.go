@@ -98,8 +98,57 @@ func TestTrayMenuCompactLayoutOnWindowsAndDarwin(t *testing.T) {
 		t.Fatalf("darwin status-header missing expected Subtitle: %+v", dHeader)
 	}
 	dNodes := darwinMenu.ItemByID("nodes-submenu")
-	if dNodes == nil || len(dNodes.Submenu) != 1 || dNodes.Submenu[0].Subtitle != "QUIC · UDP" {
+	if dNodes == nil || len(dNodes.Submenu) != 1 || dNodes.Submenu[0].Subtitle != "UDP加速 · UDP" {
 		t.Fatalf("darwin node submenu should keep protocol subtitle, got %+v", dNodes)
+	}
+}
+
+func TestTrayMenuUnsupportedTransportToggles(t *testing.T) {
+	snap := engine.Snapshot{
+		State:                  engine.StateConnected,
+		ModeCode:               core.ProxyModeRule,
+		UDPAccelerationEnabled: true,
+		NativeUDP:              true,
+		CurrentNode: &engine.NodeSnapshot{
+			ID:          2,
+			DisplayName: "普通节点",
+			EnableQuic:  false,
+			NativeUDP:   false,
+			Selected:    true,
+		},
+		Nodes: []engine.NodeSnapshot{
+			{ID: 1, DisplayName: "加速节点", EnableQuic: true, NativeUDP: true},
+			{ID: 2, DisplayName: "普通节点", EnableQuic: false, NativeUDP: false, Selected: true},
+		},
+	}
+
+	tc := &trayController{}
+	menu := tc.buildMenuForOS(snap, "darwin")
+	tc.menu = menu
+
+	udpItem := menu.ItemByID("toggle-udp")
+	if udpItem == nil || udpItem.Checked || !udpItem.Disabled || !strings.Contains(udpItem.Label, "不支持") {
+		t.Fatalf("unsupported node should uncheck and disable toggle-udp, got %+v", udpItem)
+	}
+	nativeItem := menu.ItemByID("toggle-native-udp")
+	if nativeItem == nil || nativeItem.Checked || !nativeItem.Disabled || !strings.Contains(nativeItem.Label, "不支持") {
+		t.Fatalf("unsupported node should uncheck and disable toggle-native-udp, got %+v", nativeItem)
+	}
+
+	// 切回支持节点后，原地更新应恢复勾选与可用态
+	snap.CurrentNode = &engine.NodeSnapshot{
+		ID:          1,
+		DisplayName: "加速节点",
+		EnableQuic:  true,
+		NativeUDP:   true,
+		Selected:    true,
+	}
+	tc.patchMenuInPlaceForOS(snap, "darwin")
+	if !udpItem.IsChecked() || !udpItem.IsEnabled() || udpItem.Label != "UDP 加速" {
+		t.Fatalf("supported node should restore toggle-udp, got checked=%v enabled=%v label=%q", udpItem.IsChecked(), udpItem.IsEnabled(), udpItem.Label)
+	}
+	if !nativeItem.IsChecked() || !nativeItem.IsEnabled() || nativeItem.Label != "原生 UDP" {
+		t.Fatalf("supported node should restore toggle-native-udp, got checked=%v enabled=%v label=%q", nativeItem.IsChecked(), nativeItem.IsEnabled(), nativeItem.Label)
 	}
 }
 

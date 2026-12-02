@@ -742,11 +742,14 @@ func TestInteractiveControlsUsePointerCursor(t *testing.T) {
 			ID:          1,
 			DisplayName: "香港 01",
 			EnableQuic:  true,
+			NativeUDP:   true,
 			Selected:    true,
 			DelayMs:     45,
+			TCPDelayMs:  78,
+			UDPDelayMs:  45,
 		},
 		Nodes: []engine.NodeSnapshot{
-			{ID: 1, DisplayName: "香港 01", EnableQuic: true, Selected: true, DelayMs: 45},
+			{ID: 1, DisplayName: "香港 01", EnableQuic: true, NativeUDP: true, Selected: true, DelayMs: 45, TCPDelayMs: 78, UDPDelayMs: 45},
 		},
 	}
 
@@ -931,6 +934,91 @@ func TestCaptureConnectFailureDisplay(t *testing.T) {
 	}
 	if !tt.HasText("连接在建立上游隧道阶段失败，尚未进入 TLS 握手与解密") {
 		t.Fatalf("expected connect failure troubleshooting banner, texts=%v", tt.Texts())
+	}
+}
+
+func TestNodeDualDelayAndUDPBoostSupportState(t *testing.T) {
+	// 1. 支持 UDP 加速的节点显示「UDP加速」标签（不再显示「QUIC」），右侧上下展示 TCP 与 UDP 两个时间
+	snap := engine.Snapshot{
+		AppVersion:             "0.3.6-test",
+		State:                  engine.StateConnected,
+		Mode:                   "rule",
+		ModeCode:               core.ProxyModeRule,
+		ProxyPort:              7890,
+		UDPAccelerationEnabled: true,
+		CurrentNode: &engine.NodeSnapshot{
+			ID:          2,
+			DisplayName: "普通节点 02",
+			EnableQuic:  false,
+			NativeUDP:   false,
+			Selected:    true,
+			DelayMs:     92,
+			TCPDelayMs:  92,
+		},
+		Nodes: []engine.NodeSnapshot{
+			{
+				ID:          1,
+				DisplayName: "香港加速 01",
+				Description: "支持 UDP 加速对比",
+				EnableQuic:  true,
+				Starred:     true,
+				DelayMs:     48,
+				TCPDelayMs:  128,
+				UDPDelayMs:  48,
+			},
+			{
+				ID:          2,
+				DisplayName: "普通节点 02",
+				EnableQuic:  false,
+				Selected:    true,
+				DelayMs:     92,
+				TCPDelayMs:  92,
+			},
+		},
+	}
+
+	vm := newViewModel(nil, snap)
+	tt := ui.NewTester(vm.render, 500, 820)
+	tt.Frame()
+
+	if !tt.HasText("UDP加速") {
+		t.Fatalf("expected UDP加速 badge on QUIC-capable node, texts=%v", tt.Texts())
+	}
+	if tt.HasText("QUIC") {
+		t.Fatalf("legacy QUIC badge should be replaced by UDP加速, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("TCP") || !tt.HasText("128 ms") || !tt.HasText("UDP") || !tt.HasText("48 ms") {
+		t.Fatalf("expected dual TCP/UDP delay lines on QUIC-capable node, texts=%v", tt.Texts())
+	}
+	if !tt.HasText("92 ms") {
+		t.Fatalf("expected single delay pill on non-QUIC node, texts=%v", tt.Texts())
+	}
+
+	// 验证 TCP 在上、UDP 在下
+	tcpNode, okTCP := tt.Access("128 ms")
+	udpNode, okUDP := tt.Access("48 ms")
+	if !okTCP || !okUDP {
+		t.Fatalf("expected accessible delay texts: tcp=%v udp=%v", okTCP, okUDP)
+	}
+	if tcpNode.Bounds.Y >= udpNode.Bounds.Y {
+		t.Fatalf("expected TCP delay above UDP delay: tcpY=%.1f udpY=%.1f", tcpNode.Bounds.Y, udpNode.Bounds.Y)
+	}
+
+	// 2. 当前选中节点不支持 UDP 加速时，即使全局 UDPAccelerationEnabled=true，
+	// 顶部「UDP 加速」快捷卡片也不能表现为可用激活态（悬停非手型指针，点击弹不支持提示）
+	udpTile, ok := tt.Access("UDP 加速")
+	if !ok {
+		t.Fatalf("quick tile UDP 加速 not found")
+	}
+	cx, cy := udpTile.Bounds.X+udpTile.Bounds.W/2, udpTile.Bounds.Y+udpTile.Bounds.H/2
+	tt.Move(cx, cy)
+	if got := tt.Cursor(); got == ui.CursorPointer {
+		t.Fatalf("unsupported UDP 加速 tile should not use CursorPointer")
+	}
+	tt.ClickAt(cx, cy)
+	tt.Frame()
+	if !tt.HasText("当前节点不支持 UDP 加速") {
+		t.Fatalf("clicking unsupported UDP 加速 tile should show toast, texts=%v", tt.Texts())
 	}
 }
 

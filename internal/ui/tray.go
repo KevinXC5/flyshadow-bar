@@ -309,11 +309,17 @@ func (tc *trayController) patchMenuInPlaceForOS(snap engine.Snapshot, goos strin
 			changes += setMenuItemEnabled(item, true)
 		}
 	}
+	udpSupported := snap.CurrentNode == nil || snap.CurrentNode.EnableQuic
 	if item := tc.menu.ItemByID("toggle-udp"); item != nil {
-		changes += setMenuItemChecked(item, snap.UDPAccelerationEnabled)
+		changes += setMenuItemChecked(item, snap.UDPAccelerationEnabled && udpSupported)
+		changes += setMenuItemEnabled(item, udpSupported)
+		changes += setMenuItemLabel(item, udpMenuLabel(udpSupported))
 	}
+	nativeSupported := snap.CurrentNode == nil || snap.CurrentNode.NativeUDP
 	if item := tc.menu.ItemByID("toggle-native-udp"); item != nil {
-		changes += setMenuItemChecked(item, snap.NativeUDP)
+		changes += setMenuItemChecked(item, snap.NativeUDP && nativeSupported)
+		changes += setMenuItemEnabled(item, nativeSupported)
+		changes += setMenuItemLabel(item, nativeUDPMenuLabel(nativeSupported))
 	}
 	if item := tc.menu.ItemByID("action-ping"); item != nil {
 		if snap.Pinging {
@@ -439,7 +445,7 @@ func (tc *trayController) buildMenuForOS(snap engine.Snapshot, goos string) *myg
 		if goos == "darwin" {
 			var tags []string
 			if node.EnableQuic {
-				tags = append(tags, "QUIC")
+				tags = append(tags, "UDP加速")
 			}
 			if node.NativeUDP {
 				tags = append(tags, "UDP")
@@ -583,9 +589,10 @@ func (tc *trayController) buildMenuForOS(snap engine.Snapshot, goos string) *myg
 		},
 		&mygo.MenuItem{
 			ID:       "toggle-udp",
-			Label:    "UDP 加速 (QUIC)",
+			Label:    udpMenuLabel(snap.CurrentNode == nil || snap.CurrentNode.EnableQuic),
 			Type:     mygo.MenuItemCheckbox,
-			Checked:  snap.UDPAccelerationEnabled,
+			Checked:  snap.UDPAccelerationEnabled && (snap.CurrentNode == nil || snap.CurrentNode.EnableQuic),
+			Disabled: snap.CurrentNode != nil && !snap.CurrentNode.EnableQuic,
 			KeepOpen: true,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				next := item.Checked
@@ -594,9 +601,10 @@ func (tc *trayController) buildMenuForOS(snap engine.Snapshot, goos string) *myg
 		},
 		&mygo.MenuItem{
 			ID:       "toggle-native-udp",
-			Label:    "原生 UDP",
+			Label:    nativeUDPMenuLabel(snap.CurrentNode == nil || snap.CurrentNode.NativeUDP),
 			Type:     mygo.MenuItemCheckbox,
-			Checked:  snap.NativeUDP,
+			Checked:  snap.NativeUDP && (snap.CurrentNode == nil || snap.CurrentNode.NativeUDP),
+			Disabled: snap.CurrentNode != nil && !snap.CurrentNode.NativeUDP,
 			KeepOpen: true,
 			Click: func(item *mygo.MenuItem, _ *mygo.Window) {
 				next := item.Checked
@@ -682,6 +690,20 @@ func tunMenuLabel(snap engine.Snapshot) string {
 		return "TUN 模式（启动中…）"
 	}
 	return "TUN 模式"
+}
+
+func udpMenuLabel(supported bool) string {
+	if !supported {
+		return "UDP 加速（当前节点不支持）"
+	}
+	return "UDP 加速"
+}
+
+func nativeUDPMenuLabel(supported bool) string {
+	if !supported {
+		return "原生 UDP（当前节点不支持）"
+	}
+	return "原生 UDP"
 }
 
 func statusHeaderLabel(snap engine.Snapshot) string {

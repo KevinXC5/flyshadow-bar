@@ -44,8 +44,35 @@ type NodeSnapshot struct {
 	NativeUDP   bool     `json:"nativeUdp"`
 	Starred     bool     `json:"starred"`
 	Selected    bool     `json:"selected"`
-	DelayMs     int64    `json:"delayMs"` // 0=未测速, -1=超时/失败, >0=延迟毫秒
+	DelayMs     int64    `json:"delayMs"`              // 当前生效协议延迟：0=未测速, -1=超时/失败, >0=延迟毫秒
+	TCPDelayMs  int64    `json:"tcpDelayMs"`           // TCP 延迟：0=未测速, -1=超时/失败, >0=延迟毫秒
+	UDPDelayMs  int64    `json:"udpDelayMs,omitempty"` // UDP 加速 (QUIC) 延迟（仅支持 UDP 加速的节点有效）
 	Testing     bool     `json:"testing"`
+	TCPTesting  bool     `json:"tcpTesting,omitempty"`
+	UDPTesting  bool     `json:"udpTesting,omitempty"`
+}
+
+// nodeDelay 保存单节点的双协议延迟结果（TCP 与 UDP 加速）。
+type nodeDelay struct {
+	tcpMs int64
+	udpMs int64
+}
+
+// nodeTesting 记录单节点各协议当前的测速进行状态。
+type nodeTesting struct {
+	tcp bool
+	udp bool
+}
+
+// effectiveNodeDelay 根据当前全局 UDP 加速开关与节点能力，返回该节点当前生效的主延迟。
+func effectiveNodeDelay(d nodeDelay, udpAcc, supportsQuic bool) int64 {
+	if udpAcc && supportsQuic {
+		if d.udpMs != 0 {
+			return d.udpMs
+		}
+		return d.tcpMs
+	}
+	return d.tcpMs
 }
 
 // SpeedSample 记录单次 1 秒周期的上下行速率采样（字节/秒），用于主面板实时折线图。
@@ -182,8 +209,8 @@ type Engine struct {
 	lastAutoSyncAttempt time.Time        // 最近一次自动静默同步尝试时间，用于失败冷却避免反复请求
 	nowFn               func() time.Time // 可注入时钟，默认使用 time.Now
 
-	delays        map[int]int64
-	testingNodes  map[int]bool
+	delays        map[int]nodeDelay
+	testingNodes  map[int]nodeTesting
 	pinging       bool
 	pingCompleted int
 	pingTotal     int
@@ -272,8 +299,8 @@ func New(opts Options) (*Engine, error) {
 		disableAutoSysProxy: opts.DisableAutoSysProxy,
 		tunOpenDevice:       opts.TunOpenDevice,
 		state:               StateDisconnected,
-		delays:              make(map[int]int64),
-		testingNodes:        make(map[int]bool),
+		delays:              make(map[int]nodeDelay),
+		testingNodes:        make(map[int]nodeTesting),
 		speedHistory:        make([]SpeedSample, maxSpeedHistoryPoints),
 		listeners:           make(map[int]func(Snapshot)),
 		connProcCache:         make(map[string]string),
@@ -501,6 +528,15 @@ func (e *Engine) Snapshot() Snapshot {
 	var curSnap *NodeSnapshot
 
 	for _, n := range nodes {
+		d := e.delays[n.ID]
+		st := e.testingNodes[n.ID]
+		supportsQuic := n.SupportsQuic()
+		var udpMs int64
+		var udpTesting bool
+		if supportsQuic {
+			udpMs = d.udpMs
+			udpTesting = st.udp
+		}
 		ns := NodeSnapshot{
 			ID:          n.ID,
 			Name:        n.Name,
@@ -509,12 +545,16 @@ func (e *Engine) Snapshot() Snapshot {
 			Description: n.Description,
 			Tags:        append([]string(nil), n.Tags...),
 			TrafficRate: n.TrafficRate,
-			EnableQuic:  n.SupportsQuic(),
+			EnableQuic:  supportsQuic,
 			NativeUDP:   n.SupportsNativeUDP(),
 			Starred:     cfg.IsStarred(n.ID),
 			Selected:    n.ID == curID,
-			DelayMs:     e.delays[n.ID],
-			Testing:     e.testingNodes[n.ID],
+			DelayMs:     effectiveNodeDelay(d, cfg.UDPAccelerationEnabled, supportsQuic),
+			TCPDelayMs:  d.tcpMs,
+			UDPDelayMs:  udpMs,
+			Testing:     st.tcp || udpTesting,
+			TCPTesting:  st.tcp,
+			UDPTesting:  udpTesting,
 		}
 		if ns.Selected {
 			cp := ns
@@ -1824,6 +1864,7 @@ func (e *Engine) Reload() error {
 }
 
 // PingAll 并发测速全部节点（默认限流并发数 6），实时更新延迟快照。
+// 对支持 UDP 加速（QUIC）的节点会同时测试 TCP 与 UDP 加速两条链路延迟，方便用户对比决策。
 func (e *Engine) PingAll(ctx context.Context) ([]NodeSnapshot, error) {
 	e.mu.Lock()
 	if e.pinging {
@@ -1840,7 +1881,7 @@ func (e *Engine) PingAll(ctx context.Context) ([]NodeSnapshot, error) {
 	e.pingCompleted = 0
 	e.pingTotal = len(nodes)
 	for _, n := range nodes {
-		e.testingNodes[n.ID] = true
+		e.testingNodes[n.ID] = nodeTesting{tcp: true, udp: n.SupportsQuic()}
 	}
 	e.mu.Unlock()
 	e.emit()
@@ -1867,16 +1908,50 @@ func (e *Engine) PingAll(ctx context.Context) ([]NodeSnapshot, error) {
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			enableQuic := udpAcc && n.SupportsQuic()
-			delay := e.testNodeDelay(ctx, n, enableQuic)
+			supportsQuic := n.SupportsQuic()
+			effQuic := udpAcc && supportsQuic
 
+			// 1. 先测 TCP 延迟并立即刷新该节点第一行
+			tcpDelay := e.testNodeDelay(ctx, n, false, !effQuic)
 			e.mu.Lock()
-			e.delays[n.ID] = delay
-			delete(e.testingNodes, n.ID)
-			e.pingCompleted++
+			d := e.delays[n.ID]
+			d.tcpMs = tcpDelay
+			if !supportsQuic {
+				d.udpMs = 0
+				delete(e.testingNodes, n.ID)
+				e.pingCompleted++
+			} else {
+				st := e.testingNodes[n.ID]
+				st.tcp = false
+				if ctx.Err() != nil {
+					delete(e.testingNodes, n.ID)
+					e.pingCompleted++
+				} else {
+					e.testingNodes[n.ID] = st
+				}
+			}
+			e.delays[n.ID] = d
 			e.mu.Unlock()
-			e.reconcileCurrentNodeDelay(n, delay)
+			if !effQuic {
+				e.reconcileCurrentNodeDelay(n, tcpDelay)
+			}
 			e.emit()
+
+			// 2. 对支持 UDP 加速的节点追加测试 UDP 加速（QUIC）延迟
+			if supportsQuic && ctx.Err() == nil {
+				udpDelay := e.testNodeDelay(ctx, n, true, effQuic)
+				e.mu.Lock()
+				d := e.delays[n.ID]
+				d.udpMs = udpDelay
+				e.delays[n.ID] = d
+				delete(e.testingNodes, n.ID)
+				e.pingCompleted++
+				e.mu.Unlock()
+				if effQuic {
+					e.reconcileCurrentNodeDelay(n, udpDelay)
+				}
+				e.emit()
+			}
 		}(node)
 	}
 	wg.Wait()
@@ -1900,7 +1975,7 @@ func (e *Engine) PingAll(ctx context.Context) ([]NodeSnapshot, error) {
 	return sorted, nil
 }
 
-// PingNode 对单个节点进行测速。
+// PingNode 对单个节点进行测速；支持 UDP 加速的节点并发同时测 TCP 与 UDP 加速双延迟。
 func (e *Engine) PingNode(nodeID int) (int64, error) {
 	e.mu.Lock()
 	var target *config.Node
@@ -1916,28 +1991,86 @@ func (e *Engine) PingNode(nodeID int) (int64, error) {
 		return -1, fmt.Errorf("未找到 ID 为 %d 的节点", nodeID)
 	}
 	udpAcc := e.cfg.UDPAccelerationEnabled
-	e.testingNodes[nodeID] = true
+	supportsQuic := target.SupportsQuic()
+	e.testingNodes[nodeID] = nodeTesting{tcp: true, udp: supportsQuic}
 	e.mu.Unlock()
 	e.emit()
 
-	enableQuic := udpAcc && target.SupportsQuic()
-	delay := e.testNodeDelay(context.Background(), *target, enableQuic)
+	effQuic := udpAcc && supportsQuic
+	if !supportsQuic {
+		tcpDelay := e.testNodeDelay(context.Background(), *target, false, true)
+		e.mu.Lock()
+		e.delays[nodeID] = nodeDelay{tcpMs: tcpDelay}
+		delete(e.testingNodes, nodeID)
+		e.mu.Unlock()
+		e.reconcileCurrentNodeDelay(*target, tcpDelay)
+		e.emit()
+		return tcpDelay, nil
+	}
 
-	e.mu.Lock()
-	e.delays[nodeID] = delay
-	delete(e.testingNodes, nodeID)
-	e.mu.Unlock()
-	e.reconcileCurrentNodeDelay(*target, delay)
+	var (
+		tcpDelay int64
+		udpDelay int64
+		wg       sync.WaitGroup
+	)
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		d := e.testNodeDelay(context.Background(), *target, false, !effQuic)
+		tcpDelay = d
+		e.mu.Lock()
+		cur := e.delays[nodeID]
+		cur.tcpMs = d
+		e.delays[nodeID] = cur
+		st := e.testingNodes[nodeID]
+		st.tcp = false
+		if !st.tcp && !st.udp {
+			delete(e.testingNodes, nodeID)
+		} else {
+			e.testingNodes[nodeID] = st
+		}
+		e.mu.Unlock()
+		e.emit()
+	}()
+	go func() {
+		defer wg.Done()
+		d := e.testNodeDelay(context.Background(), *target, true, effQuic)
+		udpDelay = d
+		e.mu.Lock()
+		cur := e.delays[nodeID]
+		cur.udpMs = d
+		e.delays[nodeID] = cur
+		st := e.testingNodes[nodeID]
+		st.udp = false
+		if !st.tcp && !st.udp {
+			delete(e.testingNodes, nodeID)
+		} else {
+			e.testingNodes[nodeID] = st
+		}
+		e.mu.Unlock()
+		e.emit()
+	}()
+	wg.Wait()
+
+	effDelay := tcpDelay
+	if effQuic {
+		effDelay = udpDelay
+	}
+	e.reconcileCurrentNodeDelay(*target, effDelay)
 	e.emit()
-	return delay, nil
+	return effDelay, nil
 }
 
-// testNodeDelay 执行单节点延迟探测；若目标正好是当前活跃节点且首次测速超时，
-// 自动短暂等待后复测一次以排除并发拥堵或偶发 UDP/QUIC 丢包误报。
-func (e *Engine) testNodeDelay(ctx context.Context, node config.Node, enableQuic bool) int64 {
+// testNodeDelay 执行单节点单协议延迟探测；若目标正好是当前活跃节点且正在探测其生效协议、
+// 首次测速超时，自动短暂等待后复测一次以排除并发拥堵或偶发 UDP/QUIC 丢包误报。
+func (e *Engine) testNodeDelay(ctx context.Context, node config.Node, enableQuic bool, allowCurrentRetry bool) int64 {
 	delay := e.core.TestTunnelDelay(node, enableQuic)
 	if delay > 0 {
 		return delay
+	}
+
+	if !allowCurrentRetry {
+		return -1
 	}
 
 	e.mu.RLock()

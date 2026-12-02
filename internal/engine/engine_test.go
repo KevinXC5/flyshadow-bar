@@ -37,6 +37,7 @@ type mockCore struct {
 	delayResults   map[int]int64
 	delaySeq       map[int][]int64
 	delayCalls     map[int]int
+	delayFn        func(node config.Node, enableQuic bool) int64
 	conns          []core.ConnectionInfo
 	closedConnKeys []string
 }
@@ -113,14 +114,19 @@ func (m *mockCore) CloseTunnel() int32 {
 	return 0
 }
 
-func (m *mockCore) TestTunnelDelay(node config.Node, _ bool) int64 {
+func (m *mockCore) TestTunnelDelay(node config.Node, enableQuic bool) int64 {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	fn := m.delayFn
 	if m.delayCalls == nil {
 		m.delayCalls = make(map[int]int)
 	}
 	idx := m.delayCalls[node.ID]
 	m.delayCalls[node.ID] = idx + 1
+	if fn != nil {
+		m.mu.Unlock()
+		return fn(node, enableQuic)
+	}
+	defer m.mu.Unlock()
 	if seq, ok := m.delaySeq[node.ID]; ok && len(seq) > 0 {
 		if idx < len(seq) {
 			return seq[idx]
@@ -1180,6 +1186,92 @@ func TestEnginePingCurrentNodeRetryAndStatusReconcile(t *testing.T) {
 	eng.sampleStats(curTime)
 	if snap := eng.Snapshot(); snap.State != StateConnected {
 		t.Fatalf("expected real traffic to clear probeFailed and restore StateConnected, got %s", snap.State)
+	}
+}
+
+func TestEngineDualProtocolPing(t *testing.T) {
+	cfgPath := writeTestConfig(t)
+	var (
+		mu         sync.Mutex
+		udpProbed2 bool
+	)
+	mc := &mockCore{
+		delayFn: func(node config.Node, enableQuic bool) int64 {
+			mu.Lock()
+			defer mu.Unlock()
+			if node.ID == 1 {
+				if enableQuic {
+					return 48
+				}
+				return 120
+			}
+			if node.ID == 2 {
+				if enableQuic {
+					udpProbed2 = true
+					return -1
+				}
+				return 75
+			}
+			return 99
+		},
+	}
+	sp := &mockSysProxy{}
+	eng, err := New(Options{
+		ConfigPath:          cfgPath,
+		CoreClient:          mc,
+		SysProxy:            sp,
+		DisableAutoSysProxy: true,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	defer eng.Shutdown()
+	eng.pingRetryDelay = 0
+
+	// 1. PingAll 同时测支持 UDP 加速节点的 TCP 与 UDP 加速延迟，不支持节点仅测 TCP
+	ranked, err := eng.PingAll(context.Background())
+	if err != nil {
+		t.Fatalf("PingAll: %v", err)
+	}
+	if udpProbed2 {
+		t.Fatalf("node 2 does not support UDP boost and must not be probed with enableQuic=true")
+	}
+	// 默认全局开启 UDP 加速：节点 1 生效延迟为 48ms，排在节点 2 (75ms) 之前
+	if len(ranked) != 2 || ranked[0].ID != 1 || ranked[0].DelayMs != 48 || ranked[0].TCPDelayMs != 120 || ranked[0].UDPDelayMs != 48 {
+		t.Fatalf("unexpected ranked[0]: %+v", ranked)
+	}
+	if ranked[1].ID != 2 || ranked[1].DelayMs != 75 || ranked[1].TCPDelayMs != 75 || ranked[1].UDPDelayMs != 0 {
+		t.Fatalf("unexpected ranked[1]: %+v", ranked)
+	}
+
+	// 2. 关闭全局 UDP 加速后，无需重测，节点 1 的生效主延迟立即切换为 TCP 120ms，双协议数值均保留
+	if err := eng.SetUDPAcceleration(false); err != nil {
+		t.Fatalf("SetUDPAcceleration(false): %v", err)
+	}
+	snap := eng.Snapshot()
+	if snap.CurrentNode == nil || snap.CurrentNode.DelayMs != 120 || snap.CurrentNode.TCPDelayMs != 120 || snap.CurrentNode.UDPDelayMs != 48 {
+		t.Fatalf("expected effective delay to follow TCP after disabling UDP boost, got %+v", snap.CurrentNode)
+	}
+
+	// 3. 当前走 TCP 时，若单节点复测 UDP 加速超时 (-1) 而 TCP 正常 (110ms)，不应误判当前连接为异常
+	if err := eng.Connect(); err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	mc.mu.Lock()
+	mc.delayFn = func(node config.Node, enableQuic bool) int64 {
+		if enableQuic {
+			return -1
+		}
+		return 110
+	}
+	mc.mu.Unlock()
+	delay, err := eng.PingNode(1)
+	if err != nil || delay != 110 {
+		t.Fatalf("PingNode(1) = (%d, %v), want (110, nil)", delay, err)
+	}
+	snap = eng.Snapshot()
+	if snap.State != StateConnected || snap.CurrentNode.TCPDelayMs != 110 || snap.CurrentNode.UDPDelayMs != -1 {
+		t.Fatalf("UDP probe timeout must not break active TCP connection, got state=%s node=%+v", snap.State, snap.CurrentNode)
 	}
 }
 

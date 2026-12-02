@@ -804,7 +804,7 @@ func printNodes(nodes []engine.NodeSnapshot, jsonOut bool) error {
 		}
 		var tags []string
 		if n.EnableQuic {
-			tags = append(tags, "QUIC")
+			tags = append(tags, "UDP加速")
 		}
 		if n.NativeUDP {
 			tags = append(tags, "UDP")
@@ -813,7 +813,11 @@ func printNodes(nodes []engine.NodeSnapshot, jsonOut bool) error {
 		if len(tags) > 0 {
 			tagStr = strings.Join(tags, ",")
 		}
-		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", mark, n.ID, name, tagStr, ui.FormatDelay(n.DelayMs, n.Testing))
+		delayStr := ui.FormatDelay(n.DelayMs, n.Testing)
+		if n.EnableQuic && (n.TCPDelayMs != 0 || n.UDPDelayMs != 0 || n.TCPTesting || n.UDPTesting) {
+			delayStr = fmt.Sprintf("TCP %s / UDP %s", ui.FormatDelay(n.TCPDelayMs, n.TCPTesting), ui.FormatDelay(n.UDPDelayMs, n.UDPTesting))
+		}
+		fmt.Fprintf(tw, "%s\t%d\t%s\t%s\t%s\n", mark, n.ID, name, tagStr, delayStr)
 	}
 	return tw.Flush()
 }

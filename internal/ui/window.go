@@ -227,6 +227,8 @@ type palette struct {
 	warningSoft   ui.Color
 	danger        ui.Color
 	dangerSoft    ui.Color
+	purple        ui.Color
+	purpleSoft    ui.Color
 	pillBg        ui.Color
 	starGold      ui.Color
 }
@@ -252,6 +254,8 @@ func paletteFor(dark bool) palette {
 			warningSoft:   ui.RGBA(251, 191, 36, 0.16),
 			danger:        ui.Hex("#f87171"),
 			dangerSoft:    ui.RGBA(248, 113, 113, 0.16),
+			purple:        ui.Hex("#a78bfa"),
+			purpleSoft:    ui.RGBA(167, 139, 250, 0.16),
 			pillBg:        ui.RGBA(255, 255, 255, 0.06),
 			starGold:      ui.Hex("#fbbf24"),
 		}
@@ -275,6 +279,8 @@ func paletteFor(dark bool) palette {
 		warningSoft:   ui.RGBA(217, 119, 6, 0.12),
 		danger:        ui.Hex("#dc2626"),
 		dangerSoft:    ui.RGBA(220, 38, 38, 0.11),
+		purple:        ui.Hex("#7c3aed"),
+		purpleSoft:    ui.RGBA(124, 58, 237, 0.11),
 		pillBg:        ui.RGBA(15, 23, 42, 0.05),
 		starGold:      ui.Hex("#f59e0b"),
 	}
@@ -443,10 +449,10 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 				renderPill(c, StateLabel(snap.State), stateDotColor(snap.State, p), stateBgColor(snap.State, p))
 				ui.Text(c, nodeName).Grow(1).FontSize(14).Bold().TextColor(p.text).Ellipsis("…")
 				if snap.EffectiveTransport.EnableQuic {
-					renderMiniTag(c, "QUIC", p.accent, p.accentSoft)
+					renderMiniTag(c, "UDP加速", p.success, p.successSoft)
 				}
 				if snap.EffectiveTransport.EnableNativeUDP {
-					renderMiniTag(c, "UDP", p.success, p.successSoft)
+					renderMiniTag(c, "UDP", p.purple, p.purpleSoft)
 				}
 			})
 
@@ -562,26 +568,47 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 				},
 			})
 
-			udpTip := "点击开启 UDP 加速（QUIC 传输）"
-			if snap.UDPAccelerationEnabled {
-				udpTip = "UDP 加速 (QUIC) 已开启，点击关闭"
+			udpSupported := snap.CurrentNode == nil || snap.CurrentNode.EnableQuic
+			udpActive := snap.UDPAccelerationEnabled && udpSupported
+			udpTip := "点击开启 UDP 加速"
+			if !udpSupported {
+				if snap.UDPAccelerationEnabled {
+					udpTip = "当前节点不支持 UDP 加速（切回支持节点后自动生效）"
+				} else {
+					udpTip = "当前节点不支持 UDP 加速"
+				}
+			} else if udpActive {
+				udpTip = "UDP 加速已开启，点击关闭"
 			}
 			vm.renderQuickTile(c, p, quickTileSpec{
 				key:         "qt-udp",
 				label:       "UDP 加速",
 				tooltip:     udpTip,
 				icon:        svgWideUDPBoost,
-				active:      snap.UDPAccelerationEnabled,
+				active:      udpActive,
+				unsupported: !udpSupported,
 				activeColor: udpColor,
 				activeSoft:  udpSoft,
 				onClick: func() {
+					if !udpSupported {
+						vm.showToast("当前节点不支持 UDP 加速")
+						return
+					}
 					next := !snap.UDPAccelerationEnabled
-					vm.runAsync(func() error { return vm.app.eng.SetUDPAcceleration(next) }, toggleToast("UDP 加速 (QUIC)", next))
+					vm.runAsync(func() error { return vm.app.eng.SetUDPAcceleration(next) }, toggleToast("UDP 加速", next))
 				},
 			})
 
+			nativeSupported := snap.CurrentNode == nil || snap.CurrentNode.NativeUDP
+			nativeActive := snap.NativeUDP && nativeSupported
 			nativeTip := "点击开启原生 UDP 转发"
-			if snap.NativeUDP {
+			if !nativeSupported {
+				if snap.NativeUDP {
+					nativeTip = "当前节点不支持原生 UDP（切回支持节点后自动生效）"
+				} else {
+					nativeTip = "当前节点不支持原生 UDP"
+				}
+			} else if nativeActive {
 				nativeTip = "原生 UDP 转发已开启，点击关闭"
 			}
 			vm.renderQuickTile(c, p, quickTileSpec{
@@ -589,10 +616,15 @@ func (vm *viewModel) renderCompactOverview(c *ui.Context, p palette) {
 				label:       "原生 UDP",
 				tooltip:     nativeTip,
 				icon:        svgWideNativeUDP,
-				active:      snap.NativeUDP,
+				active:      nativeActive,
+				unsupported: !nativeSupported,
 				activeColor: nativeColor,
 				activeSoft:  nativeSoft,
 				onClick: func() {
+					if !nativeSupported {
+						vm.showToast("当前节点不支持原生 UDP")
+						return
+					}
 					next := !snap.NativeUDP
 					vm.runAsync(func() error { return vm.app.eng.SetNativeUDP(next) }, toggleToast("原生 UDP", next))
 				},
@@ -1179,20 +1211,23 @@ type quickTileSpec struct {
 	icon        *ui.SVG
 	active      bool
 	loading     bool
+	unsupported bool
 	activeColor ui.Color
 	activeSoft  ui.Color
 	onClick     func()
 }
 
 // renderQuickTile 绘制宽幅矢量图 + 居中文字快捷功能卡片：
-// 上半部使用 88x26 横向宽幅功能图形铺满视觉区，下方文字居中对齐；开启点亮专属色，关闭沉静置灰。
+// 上半部使用 88x26 横向宽幅功能图形铺满视觉区，下方文字居中对齐；开启点亮专属色，关闭沉静置灰，
+// 当前节点不支持时降淡显示并避免误导为开启态。
 func (vm *viewModel) renderQuickTile(c *ui.Context, p palette, spec quickTileSpec) {
 	bg := p.cardElevated
 	bdr := p.border
 	iconColor := p.textMuted.Alpha(0.75)
 	labelColor := p.textMuted
 
-	if spec.active {
+	active := spec.active && !spec.unsupported
+	if active {
 		bg = spec.activeSoft
 		bdr = spec.activeColor.Alpha(0.55)
 		iconColor = spec.activeColor
@@ -1202,19 +1237,27 @@ func (vm *viewModel) renderQuickTile(c *ui.Context, p palette, spec quickTileSpe
 		bdr = spec.activeColor.Alpha(0.45)
 		iconColor = spec.activeColor
 		labelColor = p.textSecondary
+	} else if spec.unsupported {
+		iconColor = p.textMuted.Alpha(0.42)
+		labelColor = p.textMuted.Alpha(0.62)
 	}
 
 	tile := ui.Column(c.Key(spec.key)).Grow(1).MinWidth(0).
 		Padding(6, 6, 6, 6).Gap(4).Radius(9.5).
 		Background(bg).Border(1, bdr).
 		AlignItems(ui.Stretch).
-		Cursor(ui.CursorPointer).Label(spec.label).Tooltip(spec.tooltip)
+		Label(spec.label).Tooltip(spec.tooltip)
+	if spec.unsupported {
+		tile.Opacity(0.62)
+	} else {
+		tile.Cursor(ui.CursorPointer)
+	}
 
-	if spec.active {
+	if active {
 		tile.Shadow(0, 1, 6, 0, spec.activeColor.Alpha(0.14))
 	}
-	if tile.Hovered() {
-		if spec.active {
+	if !spec.unsupported && tile.Hovered() {
+		if active {
 			tile.Background(spec.activeColor.Alpha(0.22)).Border(1, spec.activeColor.Alpha(0.75))
 		} else {
 			tile.Background(p.cardHover).Border(1, p.borderStrong)
@@ -1236,7 +1279,7 @@ func (vm *viewModel) renderQuickTile(c *ui.Context, p palette, spec quickTileSpe
 		// 下半部：文字水平居中对齐
 		ui.Row(c).Center().Children(func() {
 			txt := ui.Text(c, spec.label).FontSize(11).TextColor(labelColor).NoWrap()
-			if spec.active {
+			if active {
 				txt.Bold()
 			}
 		})
@@ -1368,8 +1411,8 @@ func (vm *viewModel) renderNodeRow(c *ui.Context, p palette, node engine.NodeSna
 			}, "")
 		}
 
-		// 中间节点名称与协议标签（紧凑排布）
-		infoBox := ui.Column(c.Key("select")).Grow(1).Gap(2).Cursor(ui.CursorPointer)
+		// 中间节点名称与协议标签（紧凑排布，MinWidth(0) 防止长节点名挤压右侧延迟区）
+		infoBox := ui.Column(c.Key("select")).Grow(1).MinWidth(0).Gap(2).Cursor(ui.CursorPointer)
 		infoBox.Children(func() {
 			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(func() {
 				title := ui.Text(c, node.DisplayName).FontSize(12.5).TextColor(p.text).Ellipsis("…")
@@ -1377,10 +1420,10 @@ func (vm *viewModel) renderNodeRow(c *ui.Context, p palette, node engine.NodeSna
 					title.Bold().TextColor(p.accent)
 				}
 				if node.EnableQuic {
-					renderMiniTag(c, "QUIC", p.accent, p.accentSoft)
+					renderMiniTag(c, "UDP加速", p.success, p.successSoft)
 				}
 				if node.NativeUDP {
-					renderMiniTag(c, "UDP", p.success, p.successSoft)
+					renderMiniTag(c, "UDP", p.purple, p.purpleSoft)
 				}
 				if node.TrafficRate > 0 && node.TrafficRate != 1 {
 					renderMiniTag(c, fmt.Sprintf("%.1fx", node.TrafficRate), p.textSecondary, p.pillBg)
@@ -1396,23 +1439,68 @@ func (vm *viewModel) renderNodeRow(c *ui.Context, p palette, node engine.NodeSna
 			vm.runAsync(func() error { return vm.app.eng.SelectNode(id) }, "已切换至 "+name)
 		}
 
-		delayText := FormatDelay(node.DelayMs, node.Testing)
-		delayColor, delayBg := delayColors(node.DelayMs, node.Testing, p)
-		delayPill := ui.Row(c.Key("delay")).MinWidth(58).Padding(3.5, 7).Radius(6.5).
-			Background(delayBg).Center().Gap(4).Cursor(ui.CursorPointer).
-			Tooltip("测速")
-		delayPill.Children(func() {
-			if node.Testing {
-				ui.Spinner(c).Size(10, 10)
-			}
-			ui.Text(c, delayText).FontSize(11).Bold().TextColor(delayColor).NoWrap()
-		})
-		if delayPill.Clicked() {
+		triggerPing := func() {
 			id := node.ID
 			vm.runAsync(func() error {
 				_, err := vm.app.eng.PingNode(id)
 				return err
 			}, "")
+		}
+
+		if node.EnableQuic {
+			// 支持 UDP 加速的节点：上下两行同时展示 TCP 与 UDP 加速延迟，便于直接对比
+			tcpMs := node.TCPDelayMs
+			if tcpMs == 0 && node.UDPDelayMs == 0 && node.DelayMs != 0 {
+				tcpMs = node.DelayMs
+			}
+			udpMs := node.UDPDelayMs
+			tcpTesting := node.TCPTesting || (node.Testing && !node.TCPTesting && !node.UDPTesting)
+			udpTesting := node.UDPTesting || (node.Testing && !node.TCPTesting && !node.UDPTesting)
+
+			delayCol := ui.Column(c.Key("delay")).Shrink(0).Gap(3).AlignItems(ui.Stretch).
+				Cursor(ui.CursorPointer).Tooltip("点击测速（同时测试 TCP 与 UDP 加速延迟）")
+			delayCol.Children(func() {
+				renderNodeDelayRow(c, p, "TCP", tcpMs, tcpTesting)
+				renderNodeDelayRow(c, p, "UDP", udpMs, udpTesting)
+			})
+			if delayCol.Clicked() {
+				triggerPing()
+			}
+		} else {
+			tcpMs := node.TCPDelayMs
+			if tcpMs == 0 && node.DelayMs != 0 {
+				tcpMs = node.DelayMs
+			}
+			tcpTesting := node.TCPTesting || node.Testing
+			delayText := FormatDelay(tcpMs, tcpTesting)
+			delayColor, delayBg := delayColors(tcpMs, tcpTesting, p)
+			delayPill := ui.Row(c.Key("delay")).Shrink(0).MinWidth(82).Padding(3.5, 7).Radius(6.5).
+				Background(delayBg).Center().Gap(4).Cursor(ui.CursorPointer).
+				Tooltip("点击测速")
+			delayPill.Children(func() {
+				if tcpTesting {
+					ui.Spinner(c).Size(10, 10)
+				}
+				ui.Text(c, delayText).FontSize(11).Bold().TextColor(delayColor).NoWrap()
+			})
+			if delayPill.Clicked() {
+				triggerPing()
+			}
+		}
+	})
+}
+
+// renderNodeDelayRow 绘制支持 UDP 加速节点的单条协议延迟小胶囊（左侧协议标识，右侧对齐延迟数值）。
+func renderNodeDelayRow(c *ui.Context, p palette, proto string, delayMs int64, testing bool) {
+	fg, bg := delayColors(delayMs, testing, p)
+	ui.Row(c.Key(proto)).MinWidth(82).Padding(1.5, 6).Radius(5).
+		Background(bg).AlignItems(ui.Center).Gap(5).Children(func() {
+		ui.Text(c, proto).FontSize(9).Bold().TextColor(fg.Alpha(0.75)).NoWrap()
+		ui.Spacer(c)
+		if testing {
+			ui.Spinner(c).Size(9, 9)
+		} else {
+			ui.Text(c, FormatDelay(delayMs, false)).FontSize(10).Bold().TextColor(fg).NoWrap()
 		}
 	})
 }
