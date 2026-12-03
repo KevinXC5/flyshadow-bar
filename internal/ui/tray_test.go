@@ -241,10 +241,10 @@ func TestTrayContextMenuPlatformStrategy(t *testing.T) {
 	if usesOnDemandContextMenu("linux") {
 		t.Fatalf("linux should keep persistent menu attached to tray")
 	}
-	if !buildsFreshMenuOnRightClick("windows") {
-		t.Fatalf("windows should build a fresh menu on right-click to prevent Win11 acrylic redraw flicker")
+	if !buildsFreshMenuOnRightClick("darwin") || !buildsFreshMenuOnRightClick("windows") {
+		t.Fatalf("darwin and windows should both build a fresh menu on right-click to avoid background menu churn and Win11 acrylic flicker")
 	}
-	if buildsFreshMenuOnRightClick("darwin") || buildsFreshMenuOnRightClick("linux") {
-		t.Fatalf("darwin and linux should keep in-place menu patching")
+	if buildsFreshMenuOnRightClick("linux") {
+		t.Fatalf("linux should keep in-place menu patching")
 	}
 }

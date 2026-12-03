@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -356,5 +358,41 @@ func TestUpdateManagerSupersedingUpdateOnWindowsNotifiesWithoutReinstall(t *test
 	}
 	if _, err := mgr.Install(context.Background()); err == nil {
 		t.Fatalf("Windows 未重启前手动调用 Install 应被拒绝")
+	}
+}
+
+func TestUpdateManagerCachesEnabledProbe(t *testing.T) {
+	origProbe := updaterEnabledProbe
+	t.Cleanup(func() { updaterEnabledProbe = origProbe })
+
+	var calls atomic.Int32
+	updaterEnabledProbe = func() bool {
+		calls.Add(1)
+		return true
+	}
+
+	mgr := newUpdateManager(nil, nil)
+	mgr.versionFn = func() string { return "0.4.0" }
+	mgr.checkFn = func(context.Context) (*mygo.Update, error) { return nil, nil }
+
+	var wg sync.WaitGroup
+	for range 16 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 10 {
+				if st := mgr.Status(); !st.Enabled {
+					t.Errorf("expected cached Enabled=true")
+				}
+			}
+		}()
+	}
+	wg.Wait()
+
+	if _, err := mgr.Check(context.Background()); err != nil {
+		t.Fatalf("Check 失败: %v", err)
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("期望底层 Enabled 探针仅执行 1 次，实际执行 %d 次", got)
 	}
 }

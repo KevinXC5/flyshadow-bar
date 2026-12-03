@@ -36,6 +36,9 @@ const (
 // updateProgressNow 允许单测替换时钟。
 var updateProgressNow = time.Now
 
+// updaterEnabledProbe 封装 mygo.Updater.Enabled 探测，便于单测验证缓存生效且避免高频写盘。
+var updaterEnabledProbe = func() bool { return mygo.Updater.Enabled() }
+
 // UpdateStatus 描述应用内 MyGo 签名增量更新的当前状态。
 type UpdateStatus struct {
 	Version          string `json:"version"`
@@ -72,6 +75,12 @@ type UpdateManager struct {
 	cachedNotesPending *mygo.Update
 	cachedNotesRaw     string
 	cachedNotesVersion string
+
+	// enabledOnce 缓存 mygo.Updater.Enabled() 的一次性探测结果：
+	// mygo.Updater.Enabled 每次调用都会在应用安装目录（如 /Applications）执行 MkdirTemp+Remove 探写，
+	// 缓存可彻底避免高频状态读取触发 macOS Spotlight/Siri AI 反复重扫。
+	enabledOnce   sync.Once
+	enabledCached bool
 
 	// 依赖注入钩子，未设置时默认调用 mygo.Updater。
 	versionFn      func() string
@@ -303,7 +312,10 @@ func (u *UpdateManager) enabled() bool {
 	if u.enabledFn != nil {
 		return u.enabledFn()
 	}
-	return mygo.Updater.Enabled()
+	u.enabledOnce.Do(func() {
+		u.enabledCached = updaterEnabledProbe()
+	})
+	return u.enabledCached
 }
 
 // canReinstallBeforeRestart 报告当前平台是否支持在未重启应用前再次安装覆盖已暂存更新：
@@ -338,11 +350,12 @@ func (u *UpdateManager) progress(downloaded, total int64) {
 
 // Status 返回当前增量更新状态的线程安全快照。
 func (u *UpdateManager) Status() UpdateStatus {
+	enabled := u.enabled()
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	status := UpdateStatus{
 		Version:          u.version(),
-		Enabled:          u.enabled(),
+		Enabled:          enabled,
 		Installed:        u.installed,
 		InstalledVersion: u.installedVersion,
 		CanReinstall:     u.canReinstallBeforeRestart(),

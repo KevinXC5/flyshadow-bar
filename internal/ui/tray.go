@@ -53,10 +53,11 @@ func usesOnDemandContextMenu(goos string) bool {
 }
 
 // buildsFreshMenuOnRightClick 判断是否在右键弹出时按最新快照即时构建全新菜单，
-// 不复用常驻菜单对象也不在后台对其调用 SetLabel/SetChecked，从而彻底避免异步 postMain
-// 队列中的旧 UpdateMenuItem 落到刚打开或正打开的 Win32 亚克力菜单上造成闪烁。
+// 不复用常驻菜单对象也不在后台对其调用 SetLabel/SetChecked：
+// - Windows：避免异步 postMain 队列中的旧 UpdateMenuItem 落到正打开的 Win32 亚克力菜单上造成闪烁；
+// - macOS：托盘常驻 Menu 本就为 nil，仅在右键点击时弹出，省去每秒后台算签名与维护离屏菜单的开销。
 func buildsFreshMenuOnRightClick(goos string) bool {
-	return goos == "windows"
+	return usesOnDemandContextMenu(goos)
 }
 
 func newTrayController(app *App) (*trayController, error) {
@@ -169,8 +170,8 @@ func (tc *trayController) Update(snap engine.Snapshot) {
 		tc.tray.SetToolTip(tip)
 	}
 
-	// Windows 托盘菜单在右键弹出时即时按最新快照构建，后台定时快照不触碰菜单项，
-	// 既省去每秒无谓的 postMain 派发，又杜绝 Windows 11 亚克力菜单在打开期间闪烁。
+	// macOS 与 Windows 托盘菜单均在右键弹出时即时按最新快照构建，后台定时快照不触碰菜单项，
+	// 既省去每秒无谓的菜单签名计算与离屏原生菜单更新，又杜绝 Windows 11 亚克力菜单打开期间闪烁。
 	if buildsFreshMenuOnRightClick(runtime.GOOS) {
 		return
 	}
